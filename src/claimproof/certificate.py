@@ -250,7 +250,10 @@ def issue_certificate(
             + (f" for step_id='{step_id}'." if step_id else ".")
         )
 
-    causal_steps = session.graph.upstream_steps(target_step.step_id)
+    if session.config.get("disable_multi_step_graph"):
+        causal_steps = [target_step]
+    else:
+        causal_steps = session.graph.upstream_steps(target_step.step_id)
     step_ids = [s.step_id for s in causal_steps]
     digest = session.graph.compute_digest(step_ids=step_ids)
 

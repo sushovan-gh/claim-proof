@@ -125,6 +125,42 @@ class JoinFanoutDetector:
             if post_join_rows <= left_rows or max_right_mult <= 1:
                 continue
 
+            # If an SCD2 current-record filter in WHERE resolves 1:N SCD2 versions to <=1 row per left row,
+            # measure actual post-join count WITH that current-record filter!
+            right_prof = ctx.get_profile(edge.right_table)
+            right_meta = ctx.get_metadata(edge.right_table)
+            is_scd2_right = bool(
+                (right_prof and right_prof.scd2_detected_columns)
+                or (right_meta and right_meta.scd2_columns)
+            )
+            if is_scd2_right:
+                sql_low = ctx.sql.lower()
+                for flag_col in ("is_current", "current_flag", "is_latest", "is_active_version"):
+                    if flag_col in sql_low and (
+                        right_prof is not None and flag_col in right_prof.columns
+                    ):
+                        try:
+                            join_kw = "LEFT JOIN" if edge.join_type == "LEFT" else "INNER JOIN"
+                            on_expr = edge.condition_sql or " AND ".join(
+                                f"{edge.left_alias}.{lk} = {edge.right_alias}.{rk}"
+                                for lk, rk in zip(edge.left_keys, edge.right_keys)
+                            )
+                            curr_sql = (
+                                f"SELECT COUNT(*) FROM {left_ref} AS {edge.left_alias} "
+                                f"{join_kw} (SELECT * FROM {right_ref} WHERE {flag_col} = TRUE) AS {edge.right_alias} "
+                                f"ON {on_expr}"
+                            )
+                            actual_post = int(ctx.adapter.execute_scalar(curr_sql) or 0)
+                            if actual_post <= left_rows:
+                                ctx.join_cardinalities[-1]["post_join_rows"] = actual_post
+                                ctx.join_cardinalities[-1]["fanout_ratio"] = round(actual_post / left_rows, 4)
+                                post_join_rows = actual_post
+                                break
+                        except Exception:
+                            pass
+                if post_join_rows <= left_rows:
+                    continue
+
             # If temporal predicate in ON resolves 1:N SCD2 versions to <=1 row per left row,
             # check actual post-join count WITH the full ON condition!
             if edge.condition_sql and edge.has_temporal_predicate:

@@ -184,6 +184,21 @@ class NullAttritionDetector:
             elif edge.join_type == "LEFT" and null_key_rows > 0:
                 null_frac = null_key_rows / left_rows
                 if null_frac >= row_thresh or null_lost_measure_frac >= measure_thresh:
+                    # Only WARN if the query actually projects or aggregates right-side columns;
+                    # otherwise LEFT JOIN preserves 100% of left rows and left measures.
+                    uses_right_col = False
+                    for agg in ctx.analysis.aggregates:
+                        if agg.table_ref in (edge.right_table, edge.right_alias):
+                            uses_right_col = True
+                            break
+                    if not uses_right_col:
+                        for _, refs in ctx.analysis.column_lineage.items():
+                            for r in refs:
+                                if r.startswith(f"{edge.right_table}.") or r.startswith(f"{edge.right_alias}."):
+                                    uses_right_col = True
+                                    break
+                    if not uses_right_col:
+                        continue
                     try:
                         witness_rows = ctx.adapter.execute_rows(
                             f"SELECT * FROM {left_ref} WHERE {null_key_cond} LIMIT {ctx.max_witnesses()}"

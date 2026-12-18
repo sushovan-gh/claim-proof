@@ -37,3 +37,8 @@ packages = ["src/claimproof"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[dependency-groups]
+dev = [
+    "matplotlib>=3.11.2",
+]

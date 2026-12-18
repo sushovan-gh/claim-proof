@@ -273,4 +273,64 @@ class FilterSensitivityDetector:
                     )
                 )
 
+        # 4. Implicit LIMIT inside inner subqueries (e.g., FROM (SELECT ... LIMIT N) sub)
+        if probes_run < max_probes:
+            inner_subqs = [
+                sq for sq in parsed.find_all(exp.Subquery)
+                if isinstance(sq.this, exp.Select) and sq.this.args.get("limit") is not None
+            ]
+            for idx, sq in enumerate(inner_subqs):
+                if probes_run >= max_probes:
+                    break
+                cloned = parsed.copy()
+                cloned_sqs = [
+                    csq for csq in cloned.find_all(exp.Subquery)
+                    if isinstance(csq.this, exp.Select) and csq.this.args.get("limit") is not None
+                ]
+                if idx >= len(cloned_sqs):
+                    continue
+                inner_sel = cloned_sqs[idx].this
+                lim_node = inner_sel.args.get("limit")
+                lim_val = lim_node.sql(dialect=ctx.adapter.dialect) if lim_node else "LIMIT"
+                has_order_by = inner_sel.args.get("order") is not None
+                inner_sel.set("limit", None)
+                cf_sql = cloned.sql(dialect=ctx.adapter.dialect)
+                probes_run += 1
+                try:
+                    cf_val, _ = _extract_numeric_metric(ctx.adapter, cf_sql)
+                except Exception:
+                    continue
+                if cf_val is not None:
+                    rel = _relative_delta(baseline_val, cf_val)
+                    if rel >= threshold:
+                        delta = cf_val - baseline_val
+                        findings.append(
+                            HazardFinding(
+                                hazard_type=HazardType.FILTER_SENSITIVITY,
+                                severity=Severity.ERROR if (not has_order_by or rel >= 0.25) else Severity.WARN,
+                                step_id=ctx.step_id,
+                                message=(
+                                    f"Implicit subquery {lim_val} truncated upstream rows and shifted "
+                                    f"the aggregated metric from {baseline_val:.4f} to {cf_val:.4f} ({rel:.1%} shift)."
+                                ),
+                                metrics={
+                                    "probe_kind": "implicit_limit",
+                                    "limit_clause": lim_val,
+                                    "has_order_by": has_order_by,
+                                    "baseline_value": baseline_val,
+                                    "counterfactual_value": cf_val,
+                                    "delta": delta,
+                                    "relative_delta": round(rel, 4),
+                                },
+                                witnesses=[
+                                    Witness(
+                                        kind="counterfactual_delta",
+                                        description=f"Removing inner {lim_val} shifts metric by {delta:+.4f} ({rel:.1%}).",
+                                        query_sql=cf_sql,
+                                        delta=delta,
+                                    )
+                                ],
+                            )
+                        )
+
         return findings

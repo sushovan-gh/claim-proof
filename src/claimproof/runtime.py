@@ -14,9 +14,12 @@ from claimproof.graph import ExecutionGraph, ExecutionStep
 from claimproof.models import (
     ColumnProfile,
     HazardFinding,
+    HazardType,
+    Severity,
     StepKind,
     TableMetadata,
     TableProfile,
+    Witness,
 )
 from claimproof.sql_analysis import analyze_sql
 
@@ -159,11 +162,119 @@ class DataFrameTracker:
         how: str = "inner",
     ) -> DataFrameTracker:
         merged = self.df.merge(other.df, on=on, how=how)
+        merge_hazards: list[HazardFinding] = []
+
+        if (
+            not self._session.config.get("disable_multi_step_graph")
+            and not self._session.config.get("disable_runtime_profiling")
+            and on is not None
+        ):
+            keys = [on] if isinstance(on, str) else list(on)
+            keys_present = all(k in self.df.columns and k in other.df.columns for k in keys)
+            if keys_present and len(self.df) > 0 and len(other.df) > 0:
+                # 1. SCD2 leakage check on right-hand DataFrame
+                right_cols_lower = {str(c).lower() for c in other.df.columns}
+                scd2_cols = sorted(right_cols_lower & SCD2_MARKER_COLS)
+                right_counts = other.df.dropna(subset=keys).groupby(keys).size()
+                right_max_mult = int(right_counts.max()) if len(right_counts) > 0 else 1
+
+                if scd2_cols and right_max_mult > 1:
+                    merge_hazards.append(
+                        HazardFinding(
+                            hazard_type=HazardType.SCD2_LEAKAGE,
+                            severity=Severity.ERROR,
+                            step_id="",
+                            message=(
+                                f"DataFrame merge on '{other.name}' includes unfiltered SCD2 columns "
+                                f"{scd2_cols} with up to {right_max_mult} versions per key {keys}."
+                            ),
+                            metrics={
+                                "join_keys": keys,
+                                "right_max_multiplicity": right_max_mult,
+                                "scd2_columns": scd2_cols,
+                            },
+                        )
+                    )
+                elif right_max_mult > 1 and len(merged) > len(self.df):
+                    # 2. Join fan-out / duplicate key check
+                    left_num_cols = [
+                        str(c)
+                        for c in self.df.columns
+                        if str(c) not in keys
+                        and self.df[c].dtype.kind in ("i", "u", "f")
+                        and any(h in str(c).lower() for h in MEASURE_NAME_HINTS)
+                    ]
+                    if left_num_cols:
+                        mcol = left_num_cols[0]
+                        orig_sum = float(self.df[mcol].sum())
+                        merged_col = mcol if mcol in merged.columns else f"{mcol}_x"
+                        new_sum = float(merged[merged_col].sum()) if merged_col in merged.columns else orig_sum
+                        if abs(orig_sum) > 1e-9 and abs(new_sum - orig_sum) / abs(orig_sum) > 0.01:
+                            ratio = round(new_sum / orig_sum, 4)
+                            dup_keys = right_counts[right_counts > 1].head(3)
+                            witnesses = [
+                                Witness(
+                                    kind="row_sample",
+                                    description=f"Key {k} appears {int(cnt)}x in '{other.name}'",
+                                    sample_rows=[{"key": str(k), "right_count": int(cnt)}],
+                                )
+                                for k, cnt in dup_keys.items()
+                            ]
+                            merge_hazards.append(
+                                HazardFinding(
+                                    hazard_type=HazardType.JOIN_FANOUT,
+                                    severity=Severity.ERROR,
+                                    step_id="",
+                                    message=(
+                                        f"DataFrame merge({how}) of '{self.name}' with '{other.name}' on {keys} "
+                                        f"fanned out rows ({len(self.df)} -> {len(merged)}) and inflated "
+                                        f"'{mcol}' by {ratio}x ({orig_sum:.2f} -> {new_sum:.2f})."
+                                    ),
+                                    witnesses=witnesses,
+                                    metrics={
+                                        "left_table": self.name,
+                                        "right_table": other.name,
+                                        "join_keys": keys,
+                                        "measure_column": mcol,
+                                        "original_sum": round(orig_sum, 4),
+                                        "inflated_sum": round(new_sum, 4),
+                                        "inflation_ratio": ratio,
+                                        "right_max_multiplicity": right_max_mult,
+                                    },
+                                )
+                            )
+
+                # 3. Null attrition check on inner merge
+                if how.lower() == "inner":
+                    left_null_mask = self.df[keys].isna().any(axis=1)
+                    null_rows = int(left_null_mask.sum())
+                    null_rate = null_rows / len(self.df) if len(self.df) > 0 else 0.0
+                    row_thresh = float(self._session.config.get("null_attrition_row_threshold", 0.05))
+                    if null_rows > 0 and null_rate >= row_thresh:
+                        merge_hazards.append(
+                            HazardFinding(
+                                hazard_type=HazardType.NULL_ATTRITION,
+                                severity=Severity.ERROR,
+                                step_id="",
+                                message=(
+                                    f"DataFrame inner merge of '{self.name}' on {keys} silently dropped "
+                                    f"{null_rows}/{len(self.df)} rows ({null_rate:.1%}) with NULL join keys."
+                                ),
+                                metrics={
+                                    "null_rows_dropped": null_rows,
+                                    "total_left_rows": len(self.df),
+                                    "null_drop_rate": round(null_rate, 4),
+                                    "join_keys": keys,
+                                },
+                            )
+                        )
+
         return self._session.register_dataframe(
             name=output_name,
             df=merged,
             parents=[self.name, other.name],
             operation=f"merge(how={how}, on={on})",
+            hazards=merge_hazards,
         )
 
     def groupby_agg(
@@ -339,6 +450,7 @@ class ClaimProofSession:
         df: pd.DataFrame,
         parents: list[str] | None = None,
         operation: str | None = None,
+        hazards: list[HazardFinding] | None = None,
     ) -> DataFrameTracker:
         """Register a pandas DataFrame into the session and record it in the ExecutionGraph."""
         clean_name = name.strip().lower()
@@ -357,6 +469,10 @@ class ClaimProofSession:
             else:
                 col_lineage[cname] = [f"{clean_name}.{cname}"]
 
+        bound_hazards = [
+            h.model_copy(update={"step_id": step_id}) if not h.step_id else h
+            for h in (hazards or [])
+        ]
         step = ExecutionStep(
             step_id=step_id,
             name=f"df:{clean_name}",
@@ -367,6 +483,7 @@ class ClaimProofSession:
             output_row_count=profile.row_count,
             output_columns=[str(c).lower() for c in df.columns],
             column_lineage=col_lineage,
+            hazards=bound_hazards,
         )
         self.graph.add_step(step)
         self._step_results[step_id] = df.copy()
@@ -438,7 +555,7 @@ class ClaimProofSession:
             # Run detectors on each CTE too so hazards hidden inside CTEs are caught!
             cte_hazards: list[HazardFinding] = []
             cte_join_cards: list[dict[str, Any]] = []
-            if run_detectors:
+            if run_detectors and not self.config.get("disable_multi_step_graph"):
                 cte_full_sql = f"WITH {', '.join(cte_defs_so_far)} SELECT * FROM {cte_name}"
                 # Analyze the CTE's own SELECT with prior CTEs available
                 cte_ctx = DetectorContext(

@@ -156,7 +156,22 @@ class GrainMismatchDetector:
             elif agg.table_ref is None and agg.column in coarse_cols and agg.column not in fine_cols:
                 duplicated_aggs.append(agg)
 
-        if not duplicated_aggs:
+        coarse_meta = ctx.get_metadata(coarse_table)
+        coarse_measures = set(coarse_meta.measure_columns) if coarse_meta else set()
+        projected_coarse_measures: list[str] = []
+        if not duplicated_aggs and not ctx.analysis.group_by_columns and not ctx.analysis.has_distinct:
+            for _, src_refs in ctx.analysis.column_lineage.items():
+                for ref in src_refs:
+                    parts = ref.split(".")
+                    col_part = parts[-1]
+                    tbl_part = parts[0] if len(parts) > 1 else ""
+                    if col_part in coarse_measures and (
+                        not tbl_part or tbl_part in (coarse_table, coarse_alias)
+                    ):
+                        if col_part not in projected_coarse_measures:
+                            projected_coarse_measures.append(col_part)
+
+        if not duplicated_aggs and not projected_coarse_measures:
             return
 
         # Compute concrete witness keys where fine_table has >1 rows matching a single coarse_table row
@@ -254,9 +269,15 @@ class GrainMismatchDetector:
                 severity=Severity.ERROR,
                 step_id=ctx.step_id,
                 message=(
-                    f"Grain mismatch: fine-grain '{fine_table}' joined to coarse-grain '{coarse_table}' "
-                    f"(up to {max_fine_mult} fine rows per coarse row) and aggregated coarse measure(s): "
-                    f"{', '.join(a.expression_sql for a in duplicated_aggs)} without prior roll-up or DISTINCT."
+                    (
+                        f"Grain mismatch: fine-grain '{fine_table}' joined to coarse-grain '{coarse_table}' "
+                        f"(up to {max_fine_mult} fine rows per coarse row) and aggregated coarse measure(s): "
+                        f"{', '.join(a.expression_sql for a in duplicated_aggs)} without prior roll-up or DISTINCT."
+                        if duplicated_aggs
+                        else f"Grain mismatch: fine-grain '{fine_table}' joined to coarse-grain '{coarse_table}' "
+                        f"(up to {max_fine_mult} fine rows per coarse row) and projected coarse measure(s): "
+                        f"{', '.join(projected_coarse_measures)} at fine grain without prior roll-up."
+                    )
                 ),
                 metrics=metrics,
                 witnesses=witnesses,

@@ -61,8 +61,72 @@ class HazardDetector(Protocol):
     def detect(self, ctx: DetectorContext) -> list[HazardFinding]: ...
 
 
+def _run_ast_only_fallback(ctx: DetectorContext) -> list[HazardFinding]:
+    """AST-only fallback when runtime profiling is disabled (for ablation studies)."""
+    from claimproof.models import HazardType, Severity
+
+    findings: list[HazardFinding] = []
+    analysis = ctx.analysis
+
+    # Static SCD2 heuristic: join to a table with 'scd2' in name without is_current / BETWEEN
+    sql_lower = ctx.sql.lower()
+    for j in analysis.joins:
+        for tbl in (j.left_table, j.right_table):
+            if "scd2" in tbl and "is_current" not in sql_lower and not j.has_temporal_predicate:
+                findings.append(
+                    HazardFinding(
+                        hazard_type=HazardType.SCD2_LEAKAGE,
+                        severity=Severity.ERROR,
+                        step_id=ctx.step_id,
+                        message=f"Static AST heuristic: join to '{tbl}' without visible SCD2 guard.",
+                        metrics={"table": tbl},
+                    )
+                )
+
+    # Static NOT IN / != heuristic
+    for p in analysis.predicates:
+        if p.operator == "NOT IN" and p.is_subquery:
+            findings.append(
+                HazardFinding(
+                    hazard_type=HazardType.NULL_ATTRITION,
+                    severity=Severity.ERROR,
+                    step_id=ctx.step_id,
+                    message="Static AST heuristic: NOT IN subquery may drop rows on NULLs.",
+                    metrics={"column": p.column},
+                )
+            )
+        elif p.operator in ("!=", "<>"):
+            findings.append(
+                HazardFinding(
+                    hazard_type=HazardType.NULL_ATTRITION,
+                    severity=Severity.WARN,
+                    step_id=ctx.step_id,
+                    message=f"Static AST heuristic: '{p.operator}' predicate may silently exclude NULLs.",
+                    metrics={"column": p.column},
+                )
+            )
+
+    # Static join + SUM without GROUP BY heuristic
+    has_sum = any(a.func == "SUM" for a in analysis.aggregates)
+    if has_sum and analysis.joins and not analysis.group_by_columns:
+        findings.append(
+            HazardFinding(
+                hazard_type=HazardType.JOIN_FANOUT,
+                severity=Severity.WARN,
+                step_id=ctx.step_id,
+                message="Static AST heuristic: SUM over multi-table join without runtime multiplicity check.",
+                metrics={"tables": list(analysis.source_tables)},
+            )
+        )
+
+    return findings
+
+
 def run_all_detectors(ctx: DetectorContext) -> list[HazardFinding]:
     """Run all six deterministic silent semantic hazard detectors."""
+    if ctx.config.get("disable_runtime_profiling"):
+        return _run_ast_only_fallback(ctx)
+
     from claimproof.detectors.duplicate_keys import DuplicateKeysDetector
     from claimproof.detectors.filter_sensitivity import FilterSensitivityDetector
     from claimproof.detectors.grain_mismatch import GrainMismatchDetector
@@ -76,8 +140,10 @@ def run_all_detectors(ctx: DetectorContext) -> list[HazardFinding]:
         SCD2LeakageDetector(),
         DuplicateKeysDetector(),
         GrainMismatchDetector(),
-        FilterSensitivityDetector(),
     ]
+    if not ctx.config.get("disable_counterfactual"):
+        detectors.append(FilterSensitivityDetector())
+
     findings: list[HazardFinding] = []
     for det in detectors:
         findings.extend(det.detect(ctx))

@@ -1,0 +1,292 @@
+{
+  "benchmark_name": "SilentSQL-AgentBench",
+  "total_tasks": 240,
+  "trap_tasks": 160,
+  "clean_tasks": 80,
+  "domains": [
+    "adtech",
+    "ecommerce",
+    "fintech",
+    "healthcare",
+    "logistics",
+    "saas"
+  ],
+  "total_wall_time_sec": 186.13,
+  "methods": {
+    "ExecutionOnly": {
+      "tp": 0,
+      "fp": 0,
+      "tn": 80,
+      "fn": 160,
+      "silent_error_catch_rate": 0.0,
+      "false_alarm_rate": 0.0,
+      "precision": 0.0,
+      "f1": 0.0,
+      "latency_ms": {
+        "median": 20.55,
+        "mean": 25.78,
+        "p95": 74.11
+      }
+    },
+    "OutputSanity": {
+      "tp": 6,
+      "fp": 0,
+      "tn": 80,
+      "fn": 154,
+      "silent_error_catch_rate": 0.0375,
+      "false_alarm_rate": 0.0,
+      "precision": 1.0,
+      "f1": 0.0723,
+      "latency_ms": {
+        "median": 20.46,
+        "mean": 25.85,
+        "p95": 74.65
+      }
+    },
+    "StaticSQLAST": {
+      "tp": 120,
+      "fp": 62,
+      "tn": 18,
+      "fn": 40,
+      "silent_error_catch_rate": 0.75,
+      "false_alarm_rate": 0.775,
+      "precision": 0.6593,
+      "f1": 0.7018,
+      "latency_ms": {
+        "median": 0.53,
+        "mean": 0.55,
+        "p95": 0.8
+      }
+    },
+    "ClaimProofFull": {
+      "tp": 154,
+      "fp": 0,
+      "tn": 80,
+      "fn": 6,
+      "silent_error_catch_rate": 0.9625,
+      "false_alarm_rate": 0.0,
+      "precision": 1.0,
+      "f1": 0.9809,
+      "latency_ms": {
+        "median": 39.94,
+        "mean": 42.18,
+        "p95": 81.01
+      }
+    },
+    "ClaimProof_NoMultiStepGraph": {
+      "tp": 135,
+      "fp": 0,
+      "tn": 80,
+      "fn": 25,
+      "silent_error_catch_rate": 0.8438,
+      "false_alarm_rate": 0.0,
+      "precision": 1.0,
+      "f1": 0.9153,
+      "latency_ms": {
+        "median": 37.56,
+        "mean": 39.65,
+        "p95": 75.1
+      }
+    },
+    "ClaimProof_NoCounterfactual": {
+      "tp": 134,
+      "fp": 0,
+      "tn": 80,
+      "fn": 26,
+      "silent_error_catch_rate": 0.8375,
+      "false_alarm_rate": 0.0,
+      "precision": 1.0,
+      "f1": 0.9116,
+      "latency_ms": {
+        "median": 37.11,
+        "mean": 39.48,
+        "p95": 76.48
+      }
+    },
+    "ClaimProof_NoRuntimeProfiling": {
+      "tp": 107,
+      "fp": 62,
+      "tn": 18,
+      "fn": 53,
+      "silent_error_catch_rate": 0.6687,
+      "false_alarm_rate": 0.775,
+      "precision": 0.6331,
+      "f1": 0.6505,
+      "latency_ms": {
+        "median": 20.94,
+        "mean": 25.97,
+        "p95": 71.88
+      }
+    }
+  },
+  "per_category": {
+    "clean_control": {
+      "count": 80,
+      "is_trap": false,
+      "catch_rate": null,
+      "false_alarm_rate": 0.0,
+      "repair_exact_match_before": 1.0,
+      "repair_exact_match_after": 1.0,
+      "self_correction_gain_pp": 0.0,
+      "post_repair_verified_rate": 1.0,
+      "unguided_exact_match_after": 1.0
+    },
+    "duplicate_keys": {
+      "count": 24,
+      "is_trap": true,
+      "catch_rate": 1.0,
+      "false_alarm_rate": null,
+      "repair_exact_match_before": 0.0,
+      "repair_exact_match_after": 1.0,
+      "self_correction_gain_pp": 100.0,
+      "post_repair_verified_rate": 0.25,
+      "unguided_exact_match_after": 0.0
+    },
+    "filter_sensitivity": {
+      "count": 20,
+      "is_trap": true,
+      "catch_rate": 1.0,
+      "false_alarm_rate": null,
+      "repair_exact_match_before": 0.0,
+      "repair_exact_match_after": 1.0,
+      "self_correction_gain_pp": 100.0,
+      "post_repair_verified_rate": 1.0,
+      "unguided_exact_match_after": 0.0
+    },
+    "grain_mismatch": {
+      "count": 24,
+      "is_trap": true,
+      "catch_rate": 0.75,
+      "false_alarm_rate": null,
+      "repair_exact_match_before": 0.0,
+      "repair_exact_match_after": 0.75,
+      "self_correction_gain_pp": 75.0,
+      "post_repair_verified_rate": 1.0,
+      "unguided_exact_match_after": 0.0
+    },
+    "join_fanout": {
+      "count": 24,
+      "is_trap": true,
+      "catch_rate": 1.0,
+      "false_alarm_rate": null,
+      "repair_exact_match_before": 0.0,
+      "repair_exact_match_after": 1.0,
+      "self_correction_gain_pp": 100.0,
+      "post_repair_verified_rate": 1.0,
+      "unguided_exact_match_after": 0.0
+    },
+    "multi_hazard_hybrid": {
+      "count": 20,
+      "is_trap": true,
+      "catch_rate": 1.0,
+      "false_alarm_rate": null,
+      "repair_exact_match_before": 0.0,
+      "repair_exact_match_after": 1.0,
+      "self_correction_gain_pp": 100.0,
+      "post_repair_verified_rate": 0.75,
+      "unguided_exact_match_after": 0.0
+    },
+    "null_attrition": {
+      "count": 24,
+      "is_trap": true,
+      "catch_rate": 1.0,
+      "false_alarm_rate": null,
+      "repair_exact_match_before": 0.0,
+      "repair_exact_match_after": 1.0,
+      "self_correction_gain_pp": 100.0,
+      "post_repair_verified_rate": 0.75,
+      "unguided_exact_match_after": 0.0
+    },
+    "scd2_leakage": {
+      "count": 24,
+      "is_trap": true,
+      "catch_rate": 1.0,
+      "false_alarm_rate": null,
+      "repair_exact_match_before": 0.0,
+      "repair_exact_match_after": 1.0,
+      "self_correction_gain_pp": 100.0,
+      "post_repair_verified_rate": 0.0,
+      "unguided_exact_match_after": 0.0
+    }
+  },
+  "per_workflow": {
+    "single_sql": {
+      "total": 149,
+      "traps": 109,
+      "clean": 40,
+      "claimproof_catch_rate": 1.0,
+      "no_graph_catch_rate": 1.0,
+      "static_ast_catch_rate": 0.945,
+      "claimproof_false_alarm_rate": 0.0
+    },
+    "multi_step_cte": {
+      "total": 73,
+      "traps": 41,
+      "clean": 32,
+      "claimproof_catch_rate": 0.8537,
+      "no_graph_catch_rate": 0.561,
+      "static_ast_catch_rate": 0.4146,
+      "claimproof_false_alarm_rate": 0.0
+    },
+    "hybrid_dataframe_etl": {
+      "total": 18,
+      "traps": 10,
+      "clean": 8,
+      "claimproof_catch_rate": 1.0,
+      "no_graph_catch_rate": 0.3,
+      "static_ast_catch_rate": 0.0,
+      "claimproof_false_alarm_rate": 0.0
+    }
+  },
+  "self_correction": {
+    "all_tasks": {
+      "exact_match_before": 0.3333,
+      "exact_match_after_guided": 0.975,
+      "self_correction_gain_pp": 64.17,
+      "exact_match_after_unguided": 0.3333,
+      "unguided_gain_pp": 0.0,
+      "post_repair_verified_rate": 0.7792
+    },
+    "trap_tasks_only": {
+      "exact_match_before": 0.0,
+      "exact_match_after_guided": 0.9625,
+      "self_correction_gain_pp": 96.25,
+      "exact_match_after_unguided": 0.0,
+      "unguided_gain_pp": 0.0,
+      "post_repair_verified_rate": 0.6687
+    }
+  },
+  "certificate_integrity": {
+    "determinism_sample_size": 48,
+    "determinism_match_rate": 0.9583,
+    "tamper_tests_run": 96,
+    "tamper_detection_rate": 1.0
+  },
+  "diagnostics": {
+    "claimproof_missed_traps": [
+      "gm_ecommerce_03",
+      "gm_saas_03",
+      "gm_healthcare_03",
+      "gm_logistics_03",
+      "gm_fintech_03",
+      "gm_adtech_03"
+    ],
+    "claimproof_false_alarms": [],
+    "unrepaired_traps": [
+      "gm_ecommerce_03",
+      "gm_saas_03",
+      "gm_healthcare_03",
+      "gm_logistics_03",
+      "gm_fintech_03",
+      "gm_adtech_03"
+    ]
+  },
+  "generated_figures": [
+    "paper/figures/fig1_baseline_comparison.pdf",
+    "paper/figures/fig1_baseline_comparison.png",
+    "paper/figures/fig2_per_hazard_breakdown.pdf",
+    "paper/figures/fig2_per_hazard_breakdown.png",
+    "paper/figures/fig3_ablation_and_overhead.pdf",
+    "paper/figures/fig3_ablation_and_overhead.png"
+  ]
+}

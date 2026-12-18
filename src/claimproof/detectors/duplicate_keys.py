@@ -38,7 +38,12 @@ class DuplicateKeysDetector:
         has_window_dedup = any("row_number(" in w.lower() for w in ctx.analysis.window_functions)
         # If the query explicitly deduplicates via ROW_NUMBER() or SELECT DISTINCT on single table,
         # don't flag raw source duplicates unless it's a join key.
-        is_dedup_query = has_window_dedup or ctx.analysis.has_distinct
+        is_dedup_query = (
+            has_window_dedup
+            or ctx.analysis.has_distinct
+            or "DISTINCT ON" in ctx.sql.upper()
+            or "QUALIFY ROW_NUMBER" in ctx.sql.upper()
+        )
 
         # 1. Check declared primary keys & entity keys on all referenced source tables
         referenced = list(dict.fromkeys(ctx.analysis.source_tables))
@@ -101,7 +106,7 @@ class DuplicateKeysDetector:
                 ):
                     is_lookup = True
 
-            if is_lookup:
+            if is_lookup and not is_dedup_query:
                 self._check_key_uniqueness(
                     ctx, rtbl, list(edge.right_keys), "lookup/dimension join key", checked, findings
                 )
