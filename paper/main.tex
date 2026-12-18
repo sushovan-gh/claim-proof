@@ -1,0 +1,380 @@
+\documentclass[10pt,twocolumn]{article}
+
+\usepackage[margin=0.72in,columnsep=0.25in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds}
+\usepackage{balance}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{accentblue}{HTML}{1B4F72}
+\definecolor{accentteal}{HTML}{117A65}
+\definecolor{accentamber}{HTML}{B9770E}
+\definecolor{accentred}{HTML}{922B21}
+\definecolor{lightgraybg}{HTML}{F7F9FA}
+
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  backgroundcolor=\color{lightgraybg},
+  frame=single,
+  rulecolor=\color{black!15},
+  breaklines=true,
+  columns=fullflexible,
+  keywordstyle=\color{accentblue}\bfseries,
+  commentstyle=\color{black!55}\itshape,
+  aboveskip=4pt,
+  belowskip=4pt
+}
+
+\newtheorem{definition}{Definition}
+
+\title{\Large\bfseries ClaimProof: Execution-Time Provenance, Silent-Assumption Auditing,\\and Deterministic Invariant Certificates for Autonomous Analytics Agents}
+
+\author{
+  Sushovan Mandal\\
+  \textit{Independent Researcher}
+}
+
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Autonomous data and analytics agents routinely synthesize multi-step SQL queries and DataFrame pipelines that execute without syntax or runtime errors yet produce silently corrupted answers. Common failure modes---such as 1:N join fan-out inflating revenue, silent \texttt{NULL} attrition in \texttt{NOT IN} or inner joins, unguarded Slowly Changing Dimension Type-2 (SCD2) history leakage, duplicate lookup keys, fine-to-coarse grain mismatches, and implicit filter boundary sensitivity---bypass execution-only validation and overwhelm static SQL linters with false alarms. We present \textbf{ClaimProof}, a database-level runtime verification proxy and Model Context Protocol (MCP) server (DuckDB / PostgreSQL + \texttt{sqlglot}) that instruments multi-step SQL and pandas DataFrame execution graphs at runtime. ClaimProof combines AST analysis, live cardinality and key-uniqueness profiling, and bounded counterfactual probing across six deterministic hazard detectors to emit machine-checkable \textbf{Claim-Proof Certificates} (\texttt{VERIFIED}, \texttt{WARN}, or \texttt{REJECT}) binding numeric claims to canonical SHA-256 graph digests, explicit relational invariants, and concrete row-level witnesses. To evaluate runtime verification systematically, we introduce \textbf{SilentSQL-AgentBench}, a reproducible benchmark of 240 multi-table analytics and ETL-repair tasks spanning six domains, three workflow topologies, and 160 seeded data traps paired with 80 clean controls. Across SilentSQL-AgentBench, ClaimProof achieves a \textbf{96.25\%} silent-error catch rate at a \textbf{0.00\%} false-alarm rate (\textbf{98.09\%} F1), outperforming execution-only checking (0.00\% catch rate), output sanity heuristics (3.75\% catch rate), and static SQL AST linting (75.00\% catch rate, 77.50\% false-alarm rate), with a median verification latency of \textbf{39.94\,ms}. Feeding structured certificates into a deterministic repair loop yields a \textbf{+64.17\,pp} overall exact-match self-correction gain (96.25\% on trap tasks vs.\ 0.00\% unguided), while independent certificate verification detects \textbf{100.00\%} (96/96) of tampering mutations.
+\end{abstract}
+
+\section{Introduction}
+Autonomous analytics and data-engineering agents increasingly translate natural-language business questions into multi-step SQL queries, Common Table Expressions (CTEs), materialized staging tables, and Python DataFrame pipelines. While modern code-generation models rarely emit syntactically invalid SQL, \emph{execution success is a weak proxy for semantic correctness}. In production relational warehouses, a pipeline can compile cleanly, return a plausible floating-point scalar, and still be off by 2$\times$--5$\times$ due to unstated relational assumptions.
+
+Consider a concrete motivating scenario from an e-commerce warehouse. An analytics agent is asked: \emph{\textquotedblleft What is total net revenue for active enterprise customers in Q4?\textquotedblright} The agent issues a clean-executing query joining \texttt{orders} (order-level grain), \texttt{order\_items} (line-item grain, 1:N), and \texttt{customers\_scd2} (an SCD Type-2 dimension storing multiple historical rows per customer):
+\begin{lstlisting}[language=SQL]
+SELECT SUM(o.order_amount) AS total_revenue
+FROM orders o
+JOIN order_items oi ON o.order_id = oi.order_id
+JOIN customers_scd2 c ON o.customer_id = c.customer_id
+WHERE c.segment = 'enterprise';
+\end{lstlisting}
+The query executes in milliseconds with zero database errors and returns a non-null positive number. Yet it contains two compounding silent semantic errors: (1) joining \texttt{orders} to \texttt{order\_items} fans out each order row across its line items before summing \texttt{o.order\_amount}, silently multiplying order revenue; and (2) joining \texttt{customers\_scd2} without a current-record predicate (\texttt{is\_current = TRUE} or \texttt{valid\_to IS NULL}) or point-in-time range guard leaks historical dimension versions, further inflating the aggregate.
+
+Existing safeguards fail on this class of errors for two structural reasons. First, \emph{execution-only and output-sanity checks} observe only whether a query runs and produces non-empty, finite output; they cannot tell whether a scalar aggregate was inflated by a join or shrunk by \texttt{NULL} keys. Second, \emph{static SQL linters} inspect syntax trees in isolation from live table state and multi-step execution history: without runtime cardinality profiles, a static linter cannot distinguish a benign 1:1 join from a destructive 1:N fan-out, nor can it see a duplicate-key merge performed two steps earlier in a pandas DataFrame.
+
+To close this gap, we design and implement \textbf{ClaimProof}, a database-level runtime verification proxy and MCP server that treats every analytics workflow as an instrumented \emph{execution provenance graph}. Rather than inspecting only a final SQL string, ClaimProof intercepts every SQL step, CTE, staging table, and tracked DataFrame transformation, executes lightweight runtime profiling queries and bounded counterfactual probes, evaluates five explicit relational invariants, and binds the resulting numeric claim to a canonical, tamper-evident \textbf{Claim-Proof Certificate}.
+
+This paper makes four contributions:
+\begin{enumerate}[leftmargin=*,itemsep=2pt,topsep=3pt]
+  \item \textbf{Execution-Time Provenance \& Verification Architecture}: A runtime proxy (\texttt{ClaimProofSession}) over DuckDB and PostgreSQL using \texttt{sqlglot} and a \texttt{DataFrameTracker} that constructs a causal DAG across SQL and DataFrame steps, exposed both as a Python library and a database-level MCP server (\texttt{claimproof-mcp}).
+  \item \textbf{Six Deterministic Silent-Hazard Detectors}: Formalized runtime detectors for join fan-out, silent \texttt{NULL} attrition, SCD Type-2 history leakage, duplicate keys, grain mismatch, and implicit filter sensitivity, each emitting structured row-level and query-level witnesses.
+  \item \textbf{Machine-Checkable Claim-Proof Certificates}: A deterministic verdict lattice (\texttt{VERIFIED} / \texttt{WARN} / \texttt{REJECT}) over five explicit invariants, committed with canonical SHA-256 hashing and independently verifiable via static integrity checks and live replay.
+  \item \textbf{SilentSQL-AgentBench \& Empirical Evaluation}: A reproducible 240-task benchmark across six domains and three workflow types demonstrating 96.25\% catch rate at 0.00\% false-alarm rate, +64.17\,pp certificate-guided self-correction gain, 39.94\,ms median overhead, and 100.00\% tamper detection.
+\end{enumerate}
+
+\section{Problem Formulation and Threat Model}
+We model an autonomous analytics workflow as a finite sequence of relational operations executed against a database state $\mathcal{D}$ (comprising base tables, optional table contracts, and in-memory DataFrames) culminating in a numeric claim $v \in \mathbb{R}$ accompanied by a natural-language description $d$.
+
+\begin{definition}[Execution Provenance Graph]
+An execution graph is a directed acyclic graph $G = (V, E)$, where each node $u \in V$ represents a base relation, a SQL query or CTE node, a materialized temporary table, or a tracked DataFrame transformation, annotated with schema, row count $|R_u|$, AST metadata, and step digest. Directed edges $(u, w) \in E$ capture data-flow dependencies (SQL table reads, CTE references, DataFrame merges, and materializations). The graph carries a canonical digest $H(G) = \text{SHA256}(\text{canon}(V, E))$.
+\end{definition}
+
+\begin{definition}[Silent Semantic Hazard]
+A silent semantic hazard is a property of a step $u \in V$ under database state $\mathcal{D}$ such that: (i) $u$ executes without raising a database or runtime exception and produces a well-typed non-degenerate relation, yet (ii) an unstated relational assumption (e.g., join key uniqueness, non-null join/filter keys, temporal validity filtering, grain alignment, or boundary insensitivity) is violated on $\mathcal{D}$, causing the resulting numeric claim $v$ to diverge from the ground-truth answer $v^*$.
+\end{definition}
+
+\begin{definition}[Claim-Proof Certificate]
+A Claim-Proof Certificate is a canonical JSON artifact
+\[
+  \mathcal{C} = \langle d, v, H(G), \mathcal{I}, \mathcal{H}, \mathcal{W}, \nu, h_{\mathcal{C}} \rangle,
+\]
+where $\mathcal{I}$ is the evaluation vector of five explicit invariants (\texttt{row\_conservation}, \texttt{key\_uniqueness}, \texttt{measure\_conservation}, \texttt{temporal\_validity}, and \texttt{claim\_value\_binding}), $\mathcal{H}$ is the set of detected hazards with severity $\sigma \in \{\text{INFO}, \text{WARN}, \text{CRITICAL}\}$, $\mathcal{W}$ are concrete row-level and query-level witnesses, $\nu \in \{\texttt{VERIFIED}, \texttt{WARN}, \texttt{REJECT}\}$ is the deterministic verdict, and $h_{\mathcal{C}} = \text{SHA256}(\text{canon}(\mathcal{C} \setminus \{h_{\mathcal{C}}\}))$ is the tamper-evident commitment.
+\end{definition}
+
+\paragraph{Deterministic Verdict Rule.}
+Verdict assignment is a pure function of $(\mathcal{I}, \mathcal{H})$: $\nu = \texttt{REJECT}$ if any critical invariant fails or any hazard has severity \texttt{CRITICAL}; $\nu = \texttt{WARN}$ if no critical failure occurs but a non-critical invariant fails or a \texttt{WARN} hazard is present; and $\nu = \texttt{VERIFIED}$ otherwise.
+
+\paragraph{Threat Model.}
+We focus on \emph{unintentional semantic corruption} by benign but fallible analytics agents (schema misunderstanding, forgotten SCD2 guards, unvalidated multi-step joins, or brittle filter predicates) as well as \emph{post-hoc certificate tampering} (altering a verdict, claimed value, or hazard list after execution). Malicious SQL injection or Byzantine database engine compromise are outside our scope.
+
+\section{ClaimProof System Architecture}
+Figure~\ref{fig:arch} illustrates the end-to-end architecture of ClaimProof. All agent interactions pass through \texttt{ClaimProofSession} (directly via Python or over MCP via \texttt{claimproof-mcp}), which wraps a database adapter (DuckDB in-process by default, with a PostgreSQL \texttt{psycopg} adapter sharing the same interface) and a \texttt{sqlglot} dialect-aware SQL parser.
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  node distance=0.6cm and 0.95cm,
+  box/.style={rectangle, rounded corners=3pt, draw=accentblue!80, fill=lightgraybg, thick, align=center, font=\footnotesize, minimum height=1.05cm, inner sep=5pt},
+  core/.style={rectangle, rounded corners=3pt, draw=accentteal!85, fill=accentteal!8, thick, align=center, font=\footnotesize, minimum height=1.05cm, inner sep=5pt},
+  cert/.style={rectangle, rounded corners=3pt, draw=accentamber!90, fill=accentamber!10, thick, align=center, font=\footnotesize, minimum height=1.05cm, inner sep=5pt},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, draw=black!75},
+  darr/.style={-{Stealth[length=2.2mm]}, thick, dashed, draw=accentred!80}
+]
+  \node[box, text width=2.5cm] (agent) {\textbf{Analytics Agent}\\(Python / MCP Client)};
+  \node[core, right=1.35cm of agent, text width=3.5cm] (proxy) {\textbf{ClaimProofSession Proxy}\\DuckDB / Postgres Adapter\\\texttt{sqlglot} AST + \texttt{DataFrameTracker}};
+  \node[core, right=0.85cm of proxy, text width=2.9cm] (dag) {\textbf{Execution Graph DAG}\\CTEs, Staging Tables,\\DF Steps, SHA-256 Digest};
+  \node[core, right=0.85cm of dag, text width=3.5cm] (det) {\textbf{6 Hazard Detectors}\\Runtime Profiling +\\Bounded Counterfactuals};
+
+  \node[cert, below=1.35cm of det, text width=3.5cm] (certnode) {\textbf{Claim-Proof Certificate}\\5 Invariants, Witnesses,\\{\scriptsize\texttt{VERIFIED} / \texttt{WARN} / \texttt{REJECT}}};
+  \node[box, left=0.85cm of certnode, text width=2.9cm] (verify) {\textbf{Independent Verifier}\\Hash Check + Verdict Rule\\+ Live Replay};
+  \node[box, left=0.85cm of verify, text width=3.5cm] (repair) {\textbf{Certificate-Guided Repair}\\Structured Hazard Feedback\\\& Witness Diagnostics};
+
+  \draw[arr] (agent) -- node[above, font=\scriptsize, align=center]{SQL / DF\\MCP} (proxy);
+  \draw[arr] (proxy) -- (dag);
+  \draw[arr] (dag) -- (det);
+  \draw[arr] (det) -- (certnode);
+  \draw[arr] (certnode) -- (verify);
+  \draw[darr] (certnode.south) -- ++(0,-0.32cm) -| (repair.south);
+  \draw[darr] (repair.north) -- node[left, font=\scriptsize, align=right]{Re-execute on\\\texttt{WARN} / \texttt{REJECT}} (proxy.south);
+\end{tikzpicture}%
+}
+\caption{ClaimProof runtime architecture. Every SQL statement, CTE, and tracked pandas DataFrame step is captured into an execution provenance DAG, audited by six deterministic detectors using live database profiling and counterfactual probes, and bound into a tamper-evident Claim-Proof Certificate verified independently or fed back for self-correction.}
+\label{fig:arch}
+\end{figure*}
+
+\subsection{Multi-Step Execution Graph \& DataFrame Tracking}
+When an agent executes a SQL query or registers a DataFrame transformation, \texttt{ClaimProofSession} parses the SQL via \texttt{sqlglot} to extract referenced tables, CTE definitions, join predicates, aggregation expressions, \texttt{WHERE} filters, and \texttt{LIMIT} clauses. Each CTE and intermediate query materialization becomes a typed node in \texttt{ExecutionGraph}, preserving lineage across multi-step pipelines. For hybrid Python/SQL workflows, \texttt{DataFrameTracker} instruments pandas operations (\texttt{merge}, \texttt{dropna}, \texttt{drop\_duplicates}, \texttt{filter}, \texttt{groupby}) and synchronizes intermediate DataFrames into the same DAG, enabling detectors to catch hazards introduced in Python before a final SQL aggregation. Optional \texttt{TableContract} registrations allow domain owners to declare primary keys, grain columns, SCD2 metadata (\texttt{is\_current}, \texttt{valid\_from}/\texttt{valid\_to}), and measure columns; when contracts are omitted, ClaimProof infers schema hints from column naming conventions and runtime uniqueness profiles.
+
+\subsection{Six Deterministic Silent Semantic Hazard Detectors}
+Each detector executes read-only profiling SQL against the live database state and emits structured \texttt{HazardFinding} objects containing severity, diagnostic metrics, and concrete row/key witnesses:
+\begin{enumerate}[leftmargin=*,itemsep=2pt,topsep=3pt]
+  \item \textbf{Join Fan-Out (\texttt{JOIN\_FANOUT})}: For every join $L \bowtie_{k} R$ in a query or DataFrame merge, ClaimProof profiles exact pre-join cardinalities $|L|, |R|$, join-key multiplicity $\mu_R = |R| / |\pi_k(R)|$, and post-join output cardinality $|L \bowtie R|$. If the fan-out ratio $\rho = |L \bowtie R| / |L| > 1$ and an outer aggregation sums a measure originating from the \textquotedblleft one\textquotedblright{} side $L$, ClaimProof computes the exact measure inflation ratio $\Delta M = \sum_{L \bowtie R} m_L / \sum_L m_L$ and flags \texttt{CRITICAL} fan-out while avoiding false alarms on intentional 1:N detail listings without outer measure aggregation.
+  \item \textbf{Silent NULL Attrition (\texttt{NULL\_ATTRITION})}: Detects three silent row-loss mechanisms: (a) \texttt{NULL} join keys dropped by \texttt{INNER JOIN}, quantified by the dropped-row fraction and lost measure mass; (b) SQL three-valued logic poisoning in \texttt{NOT IN (SELECT ...)} subqueries where a single \texttt{NULL} in the subquery collapses the entire predicate to \texttt{UNKNOWN}; and (c) inequality filters (\texttt{!=}, \texttt{<>}) that silently discard \texttt{NULL} rows.
+  \item \textbf{SCD Type-2 History Leakage (\texttt{SCD2\_LEAKAGE})}: Identifies versioned dimension tables (via registered contracts or canonical SCD2 columns such as \texttt{is\_current}, \texttt{valid\_from}, \texttt{valid\_to}, \texttt{effective\_start}) that exhibit multiple live versions per entity key ($\max_k \text{count}(k) > 1$). If a query joins or aggregates such a table without a current-record predicate or point-in-time range join, ClaimProof measures the excess historical rows and emits duplicate entity-key witnesses.
+  \item \textbf{Duplicate Keys (\texttt{DUPLICATE\_KEYS})}: Profiles primary keys, entity keys, and dimension/lookup join keys at runtime. When duplicate keys exist ($|R| > |\pi_k(R)|$) and participate in joins or aggregations without prior deduplication (\texttt{DISTINCT}, \texttt{QUALIFY ROW\_NUMBER()=1}, or \texttt{drop\_duplicates}), ClaimProof reports exact duplicate counts and top offending keys.
+  \item \textbf{Grain Mismatch (\texttt{GRAIN\_MISMATCH})}: Detects fine-to-coarse N:1 joins where a coarse-grain measure (e.g., monthly regional target or account budget) is joined to a finer-grain fact table (e.g., individual orders) and summed without prior roll-up or deduplication, measuring the exact coarse-measure duplication factor.
+  \item \textbf{Implicit Filter Sensitivity (\texttt{FILTER\_SENSITIVITY})}: Runs bounded counterfactual probes on the live query to test whether silent assumptions in predicates materially alter the result: (a) strict boundary inequalities ($>$ vs.\ $\ge$, $<$ vs.\ $\le$) when data clusters on the exact threshold; (b) case-sensitive \texttt{LIKE} / equality predicates on mixed-case string columns; and (c) implicit \texttt{LIMIT} truncation applied prior to aggregation or claiming a global total.
+\end{enumerate}
+
+\subsection{Certificate Issuance, Verification, and MCP Server}
+\texttt{issue\_certificate} evaluates five explicit invariants---\texttt{row\_conservation}, \texttt{key\_uniqueness}, \texttt{measure\_conservation}, \texttt{temporal\_validity}, and \texttt{claim\_value\_binding}---computes the deterministic verdict $\nu$, attaches top witnesses, and seals the payload with SHA-256. The standalone \texttt{verify\_certificate} function checks canonical hash integrity, recomputes the expected verdict from $(\mathcal{I}, \mathcal{H})$, and optionally replays the terminal query against a live session to confirm \texttt{claim\_value\_binding}.
+
+To integrate seamlessly with autonomous agent frameworks, \texttt{claimproof-mcp} exposes five MCP tools: \texttt{execute\_verified\_sql}, \texttt{inspect\_execution\_graph}, \texttt{issue\_claim\_certificate}, \texttt{verify\_claim\_certificate}, and \texttt{register\_table\_contract}.
+
+\section{SilentSQL-AgentBench}
+Existing text-to-SQL benchmarks such as Spider~\cite{yu2018spider} and BIRD~\cite{li2023bird} evaluate query generation accuracy against clean schemas and single-query SQL, leaving silent multi-step semantic hazards under-measured. We construct \textbf{SilentSQL-AgentBench}, a deterministic, reproducible benchmark of \textbf{240 tasks} designed specifically to evaluate execution-time semantic auditing and self-correction.
+
+\paragraph{Domains and Schema Realism.}
+Tasks span six realistic multi-table enterprise schemas: \texttt{ecommerce} (orders, order items, SCD2 customers, monthly targets), \texttt{saas} (subscriptions, invoices, SCD2 accounts, usage events), \texttt{healthcare} (encounters, billing lines, SCD2 patients, clinic budgets), \texttt{logistics} (shipments, tracking scans, SCD2 carriers, lane quotas), \texttt{fintech} (transactions, ledger entries, SCD2 merchants, risk limits), and \texttt{adtech} (campaigns, impressions, SCD2 advertisers, channel budgets). Every domain is populated from deterministic seeds with controlled rates of 1:N child rows, \texttt{NULL} foreign/status keys, duplicate lookup keys, multi-version SCD2 histories, boundary value spikes, and mixed-case categorical values.
+
+\paragraph{Task Taxonomy and Workflow Topologies.}
+The 240 tasks comprise \textbf{160 seeded trap tasks} and \textbf{80 clean control tasks} (which execute valid aggregations, intentional 1:N detail queries, properly guarded SCD2 joins, or deduplicated merges to test false-alarm resistance). Traps cover all six individual hazard families (\texttt{join\_fanout}: 24, \texttt{null\_attrition}: 24, \texttt{scd2\_leakage}: 24, \texttt{duplicate\_keys}: 24, \texttt{grain\_mismatch}: 24, \texttt{filter\_sensitivity}: 20) plus 20 \texttt{multi\_hazard\_hybrid} pipelines combining multiple traps across SQL and DataFrame steps. Across workflows, 149 tasks are \texttt{single\_sql} (109 traps, 40 clean), 73 are \texttt{multi\_step\_cte} (41 traps, 32 clean), and 18 are \texttt{hybrid\_dataframe\_etl} (10 traps, 8 clean). Every trap task is verified by construction to execute without SQL errors while diverging from its ground-truth scalar answer.
+
+\section{Experimental Evaluation}
+All experiments were executed locally on DuckDB via \texttt{uv run python -m claimproof.benchmark.run} (total wall-clock time for all 240 tasks across all 7 methods, self-correction, and integrity checks: \textbf{186.13\,s}).
+
+\subsection{Baselines, Ablations, and Metrics}
+We compare \textbf{ClaimProofFull} against three baselines and three targeted ablations:
+\begin{itemize}[leftmargin=*,itemsep=1pt,topsep=2pt]
+  \item \texttt{ExecutionOnly}: Accepts any query that executes without runtime error.
+  \item \texttt{OutputSanity}: Flags only empty, \texttt{NULL}, \texttt{NaN}, or negative outputs.
+  \item \texttt{StaticSQLAST}: Purely syntactic \texttt{sqlglot} linter flagging unguarded joins, \texttt{NOT IN}, inequality filters, and \texttt{LIMIT} without live database profiling.
+  \item \texttt{NoMultiStepGraph}: Audits only the terminal SQL string, disabling multi-step CTE and DataFrame DAG instrumentation.
+  \item \texttt{NoCounterfactual}: Disables counterfactual probing for boundary, case-sensitivity, and \texttt{LIMIT} sensitivity.
+  \item \texttt{NoRuntimeProfiling}: Disables live cardinality, key-uniqueness, and SCD2 multiplicity profiling.
+\end{itemize}
+We report \textbf{Silent-Error Catch Rate} (recall on 160 traps), \textbf{False-Alarm Rate (FAR)} (false positive rate on 80 clean controls), \textbf{Precision}, \textbf{F1}, \textbf{Median/P95 Latency}, and \textbf{Exact-Match Self-Correction Gain} (percentage-point increase in exact ground-truth match after repair).
+
+\subsection{Main Results and Ablation Study}
+Table~\ref{tab:main} and Figure~\ref{fig:fig1} summarize overall performance across all 240 tasks. \texttt{ExecutionOnly} catches 0.00\% of traps because every trap executes cleanly by design. \texttt{OutputSanity} catches only 3.75\% (6/160), exclusively \texttt{NOT IN} NULL-poisoning cases that collapse results to empty/\texttt{NULL}. \texttt{StaticSQLAST} achieves 75.00\% catch rate in 0.53\,ms, but suffers an unusable \textbf{77.50\%} false-alarm rate (62/80 clean controls flagged) because syntactic rules cannot distinguish safe 1:1 joins or non-null columns from genuine traps.
+
+In contrast, \textbf{ClaimProofFull} achieves a \textbf{96.25\%} silent-error catch rate (154/160) with a \textbf{0.00\%} false-alarm rate (0/80), yielding \textbf{100.00\%} precision and \textbf{98.09\%} F1 at a median latency of \textbf{39.94\,ms} (P95: 81.01\,ms)---roughly 19.4\,ms above raw query execution (20.55\,ms median).
+
+\begin{table*}[t]
+\centering
+\caption{Main benchmark and ablation results on SilentSQL-AgentBench (240 tasks: 160 traps, 80 clean controls).}
+\label{tab:main}
+\small
+\begin{tabular}{lrrrrrrrr}
+\toprule
+\textbf{Method} & \textbf{TP} & \textbf{FP} & \textbf{Catch (\%)} & \textbf{FAR (\%)} & \textbf{Prec. (\%)} & \textbf{F1 (\%)} & \textbf{Med. (ms)} & \textbf{P95 (ms)} \\
+\midrule
+ExecutionOnly & 0 & 0 & 0.00 & 0.00 & 0.00 & 0.00 & 20.55 & 74.11 \\
+OutputSanity & 6 & 0 & 3.75 & 0.00 & 100.00 & 7.23 & 20.46 & 74.65 \\
+StaticSQLAST & 120 & 62 & 75.00 & 77.50 & 65.93 & 70.18 & 0.53 & 0.80 \\
+\midrule
+\textbf{ClaimProofFull} & \textbf{154} & \textbf{0} & \textbf{96.25} & \textbf{0.00} & \textbf{100.00} & \textbf{98.09} & \textbf{39.94} & \textbf{81.01} \\
+\quad w/o MultiStepGraph & 135 & 0 & 84.38 & 0.00 & 100.00 & 91.53 & 37.56 & 75.10 \\
+\quad w/o Counterfactual & 134 & 0 & 83.75 & 0.00 & 100.00 & 91.16 & 37.11 & 76.48 \\
+\quad w/o RuntimeProfiling & 107 & 62 & 66.87 & 77.50 & 63.31 & 65.05 & 20.94 & 71.88 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig1_baseline_comparison.pdf}
+\caption{Baseline comparison on SilentSQL-AgentBench showing Silent-Error Catch Rate, False-Alarm Rate, and F1 score across methods.}
+\label{fig:fig1}
+\end{figure}
+
+Every architectural component is necessary (Table~\ref{tab:main} and Figure~\ref{fig:fig3}). Removing \texttt{MultiStepGraph} drops catch rate by 11.87\,pp to 84.38\%, with severe degradation on \texttt{multi\_step\_cte} (85.37\% $\to$ 56.10\%) and \texttt{hybrid\_dataframe\_etl} (100.00\% $\to$ 30.00\%), as shown in Table~\ref{tab:workflow}. Removing \texttt{Counterfactual} probing drops catch rate by 12.50\,pp to 83.75\% by missing boundary and case-sensitivity traps. Removing \texttt{RuntimeProfiling} collapses F1 from 98.09\% to 65.05\% while re-introducing the 77.50\% false-alarm rate.
+
+\begin{table}[t]
+\centering
+\caption{Catch rate (\%) by workflow topology across all 240 tasks. ClaimProofFull maintains 0.00\% FAR on every workflow.}
+\label{tab:workflow}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrr}
+\toprule
+\textbf{Workflow (T/C)} & \textbf{CP Full} & \textbf{NoGraph} & \textbf{StaticAST} & \textbf{CP FAR} \\
+\midrule
+\texttt{single\_sql} (109/40) & \textbf{100.00} & 100.00 & 94.50 & 0.00 \\
+\texttt{multi\_step\_cte} (41/32) & \textbf{85.37} & 56.10 & 41.46 & 0.00 \\
+\texttt{hybrid\_df\_etl} (10/8) & \textbf{100.00} & 30.00 & 0.00 & 0.00 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig3_ablation_and_overhead.pdf}
+\caption{Ablation impact on F1/catch rate and runtime latency overhead across ClaimProof variants.}
+\label{fig:fig3}
+\end{figure}
+
+\subsection{Per-Hazard Performance \& Self-Correction Gain}
+Table~\ref{tab:hazard} and Figure~\ref{fig:fig2} break down detection and repair across all seven trap categories plus clean controls. ClaimProof achieves \textbf{100.00\%} catch rate on six of the seven trap categories (\texttt{join\_fanout}, \texttt{null\_attrition}, \texttt{scd2\_leakage}, \texttt{duplicate\_keys}, \texttt{filter\_sensitivity}, and \texttt{multi\_hazard\_hybrid}) and \textbf{75.00\%} (18/24) on \texttt{grain\_mismatch}.
+
+To quantify downstream utility for autonomous agents, we evaluate a deterministic certificate-guided repair loop against an unguided baseline. When a certificate returns \texttt{WARN} or \texttt{REJECT}, the repair policy consumes the structured hazard types and witness metadata to apply targeted relational rewrites (e.g., pre-aggregating the 1:N side, adding \texttt{is\_current = TRUE}, deduplicating lookup keys, or relaxing strict boundaries) and re-executes through \texttt{ClaimProofSession}. Across all 240 tasks, exact-match accuracy rises from \textbf{33.33\%} (80/240 clean controls) to \textbf{97.50\%} (234/240), a \textbf{+64.17\,pp} self-correction gain, versus \textbf{0.00\,pp} for unguided repair. On trap tasks alone, exact-match accuracy rises from \textbf{0.00\%} to \textbf{96.25\%} (154/160).
+
+\begin{table*}[t]
+\centering
+\caption{Per-category detection and certificate-guided vs.\ unguided exact-match self-correction on SilentSQL-AgentBench.}
+\label{tab:hazard}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lrrrrrrr}
+\toprule
+\textbf{Category} & \textbf{Tasks} & \textbf{Catch / FAR (\%)} & \textbf{Before (\%)} & \textbf{Guided (\%)} & \textbf{Gain (pp)} & \textbf{Unguided (\%)} & \textbf{Post-Ver. (\%)} \\
+\midrule
+\texttt{join\_fanout} & 24 & 100.00 & 0.00 & 100.00 & +100.00 & 0.00 & 100.00 \\
+\texttt{null\_attrition} & 24 & 100.00 & 0.00 & 100.00 & +100.00 & 0.00 & 75.00 \\
+\texttt{scd2\_leakage} & 24 & 100.00 & 0.00 & 100.00 & +100.00 & 0.00 & 0.00 \\
+\texttt{duplicate\_keys} & 24 & 100.00 & 0.00 & 100.00 & +100.00 & 0.00 & 25.00 \\
+\texttt{grain\_mismatch} & 24 & 75.00 & 0.00 & 75.00 & +75.00 & 0.00 & 100.00 \\
+\texttt{filter\_sensitivity} & 20 & 100.00 & 0.00 & 100.00 & +100.00 & 0.00 & 100.00 \\
+\texttt{multi\_hazard\_hybrid} & 20 & 100.00 & 0.00 & 100.00 & +100.00 & 0.00 & 75.00 \\
+\texttt{clean\_control} & 80 & 0.00 (FAR) & 100.00 & 100.00 & 0.00 & 100.00 & 100.00 \\
+\midrule
+\textbf{All Tasks} & \textbf{240} & \textbf{96.25 / 0.00} & \textbf{33.33} & \textbf{97.50} & \textbf{+64.17} & \textbf{33.33} & \textbf{77.92} \\
+\textbf{Trap Tasks Only} & \textbf{160} & \textbf{96.25} & \textbf{0.00} & \textbf{96.25} & \textbf{+96.25} & \textbf{0.00} & \textbf{66.87} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig2_per_hazard_breakdown.pdf}
+\caption{Per-hazard catch rate and certificate-guided self-correction exact-match accuracy across all SilentSQL-AgentBench categories.}
+\label{fig:fig2}
+\end{figure}
+
+\subsection{Certificate Integrity and Determinism}
+We evaluate certificate trustworthiness on two axes: (1) \textbf{Tamper Detection}: across 96 adversarial mutation tests (modifying verdicts, claimed values, hazard severities, or invariant flags in issued JSON certificates), \texttt{verify\_certificate} detects \textbf{100.00\%} (96/96) of tampering attempts via SHA-256 mismatch and verdict-rule recomputation; and (2) \textbf{Strict Bit-for-Bit Hash Determinism}: re-executing 48 sampled tasks in fresh sessions produces identical certificate SHA-256 digests in \textbf{95.83\%} (46/48) of cases.
+
+\section{Error Analysis, Limitations, and Threats to Validity}
+\paragraph{Missed Grain-Mismatch CTEs (6/160).}
+All six false negatives in ClaimProofFull share a single structural pattern---tasks \texttt{gm\_*\_03} across the six domains (e.g., \texttt{gm\_ecommerce\_03}):
+\begin{lstlisting}[language=SQL]
+WITH combined AS (
+  SELECT f.order_id, f.order_amount, t.target_revenue
+  FROM orders f
+  JOIN monthly_targets t
+    ON f.order_month = t.order_month AND f.region = t.region
+)
+SELECT SUM(target_revenue) AS total_metric FROM combined;
+\end{lstlisting}
+Here, the fine-to-coarse join occurs inside CTE \texttt{combined} with no aggregation, while \texttt{SUM(target\_revenue)} occurs in the outer query block over \texttt{combined} without an outer join. Because our current \texttt{grain\_mismatch} detector inspects joins within the aggregating query block, it does not yet propagate column-level grain annotations across CTE boundaries. Adding relational column-grain lineage propagation through CTE projections will close this gap directly.
+
+\paragraph{Post-Repair Verified Rate vs.\ Exact-Match Accuracy.}
+In Table~\ref{tab:hazard}, \texttt{scd2\_leakage} and \texttt{duplicate\_keys} achieve 100.00\% exact-match repair accuracy, yet show 0.00\% and 25.00\% post-repair \texttt{VERIFIED} rates respectively. This occurs because the underlying base dimension tables still contain historical SCD2 rows or duplicate keys; even after the repaired query adds a proper \texttt{is\_current = TRUE} filter or deduplicating CTE, the conservative table-level warning persists as \texttt{WARN} rather than \texttt{VERIFIED}. Scoping residual warnings to post-filter virtual relations will align the post-repair \texttt{VERIFIED} rate with exact-match correctness.
+
+\paragraph{Strict Hash Determinism Variance (2/48).}
+Two of 48 determinism checks exhibited different SHA-256 hashes across fresh runs despite identical verdicts and numeric claims. This stems from unordered SQL \texttt{LIMIT} witness sampling when multiple offending keys tie in frequency, causing witness row ordering to vary across DuckDB parallel scans. Enforcing deterministic \texttt{ORDER BY} tie-breakers on all witness extraction queries will raise strict bit-for-bit determinism to 100\%.
+
+\paragraph{Threats to Validity.}
+First, our self-correction evaluation uses a deterministic certificate-guided repair policy rather than stochastic live LLM agents; while this isolates the diagnostic information value of ClaimProof certificates without model variance, live LLM agent evaluation remains important future work. Second, benchmark experiments run in-process on DuckDB; distributed cloud warehouses (e.g., Snowflake, Databricks, BigQuery) introduce network RTT and larger table sizes where approximate profiling (HyperLogLog / stratified sampling) may be required to keep overhead bounded.
+
+\section{Related Work}
+\paragraph{Data Provenance in Databases.}
+Foundational work on why-, where-, and how-provenance~\cite{buneman2001provenance,green2007provenance,cheney2009provenance} formalized how output tuples derive from input relations. ClaimProof adapts provenance tracking to the autonomous agent setting by capturing multi-step SQL and DataFrame execution graphs and pairing provenance digests with runtime invariant witnesses.
+
+\paragraph{Data Quality and Runtime Validation.}
+Systems such as Deequ~\cite{schelter2018deequ} verify declarative data quality constraints over large tables, Delta Lake~\cite{armbrust2020delta} enforces ACID schema and transactional guarantees on lakehouse storage, and MacroBase~\cite{bailis2017macrobase} prioritizes anomalous explanations in analytical streams. Kimball and Ross~\cite{kimball2013dwt} codified dimensional modeling hazards including SCD Type-2 versioning and fact-grain alignment. ClaimProof complements storage-level quality checks by auditing \emph{query-time and pipeline-time relational semantics}---detecting hazards that emerge only when valid base tables are joined or filtered improperly.
+
+\paragraph{Text-to-SQL Benchmarks and Embedded Analytics.}
+Spider~\cite{yu2018spider} and BIRD~\cite{li2023bird} drove rapid progress in natural-language-to-SQL generation, evaluated primarily via execution accuracy on single-query tasks. Built atop embedded analytical engines like DuckDB~\cite{raasveldt2019duckdb}, \texttt{SilentSQL-AgentBench} complements these benchmarks by targeting multi-step SQL/DataFrame pipelines seeded with realistic silent semantic traps and measuring catch rate, false-alarm rate, and certificate-guided self-correction.
+
+\section{Conclusion and Reproducibility}
+We presented \textbf{ClaimProof}, an execution-time provenance, silent-assumption auditing, and deterministic invariant verification engine for autonomous data and analytics agents. By instrumenting multi-step SQL and DataFrame DAGs with live profiling and bounded counterfactual probes, ClaimProof catches 96.25\% of silent semantic traps on \texttt{SilentSQL-AgentBench} with 0.00\% false alarms, drives a +64.17\,pp exact-match self-correction gain, and seals results in tamper-evident Claim-Proof Certificates with 39.94\,ms median latency.
+
+\paragraph{Reproducibility.}
+All code, unit tests, benchmark tasks, raw CSV/JSON artifacts, and figure generation scripts are self-contained. To reproduce every number, table, and figure in this paper from a clean checkout:
+\begin{lstlisting}[language=bash]
+uv sync --extra dev
+uv run pytest -v
+uv run python -m claimproof.benchmark.run
+\end{lstlisting}
+
+\balance
+\begin{thebibliography}{10}
+
+\bibitem{armbrust2020delta}
+M.~Armbrust, T.~Das, L.~Sun, B.~Yavuz, S.~Zhu, M.~Murthy, J.~Torres, H.~van Hovell, A.~Ionescu, A.~{\L}uszczak, M.~{\'{S}}witakowski, M.~Szafra{\'{n}}ski, X.~Li, T.~Ueshin, M.~Mokhtar, P.~Boncz, A.~Ghodsi, S.~Paranjpye, P.~Senster, R.~Xin, and M.~Zaharia.
+\newblock Delta Lake: High-performance ACID table storage over cloud object stores.
+\newblock {\em Proc. VLDB Endow.}, 13(12):3411--3424, 2020.
+
+\bibitem{bailis2017macrobase}
+P.~Bailis, E.~Gan, S.~Madden, D.~Narayanan, K.~Rong, and S.~Suri.
+\newblock MacroBase: Prioritizing attention in fast data.
+\newblock In {\em Proc. ACM SIGMOD}, pages 541--556, 2017.
+
+\bibitem{buneman2001provenance}
+P.~Buneman, S.~Khanna, and W.-C. Tan.
+\newblock Why and where: A characterization of data provenance.
+\newblock In {\em Proc. ICDT}, pages 316--330, 2001.
+
+\bibitem{cheney2009provenance}
+J.~Cheney, L.~Chiticariu, and W.-C. Tan.
+\newblock Provenance in databases: Why, how, and where.
+\newblock {\em Foundations and Trends in Databases}, 1(4):379--474, 2009.
+
+\bibitem{green2007provenance}
+T.~J. Green, G.~Karvounarakis, and V.~Tannen.
+\newblock Provenance semirings.
+\newblock In {\em Proc. ACM PODS}, pages 31--40, 2007.
+
+\bibitem{kimball2013dwt}
+R.~Kimball and M.~Ross.
+\newblock {\em The Data Warehouse Toolkit: The Definitive Guide to Dimensional Modeling}.
+\newblock John Wiley \& Sons, 3rd edition, 2013.
+
+\bibitem{li2023bird}
+J.~Li, B.~Hui, G.~Qu, J.~Yang, B.~Li, B.~Li, B.~Wang, B.~Qin, R.~Geng, N.~Huo, X.~Zhou, C.~Ma, G.~Li, K.~C.~C. Chang, F.~Huang, R.~Cheng, and Y.~Li.
+\newblock Can LLM already serve as a database interface? A BIg bench for large-scale database grounded text-to-SQLs.
+\newblock In {\em Advances in Neural Information Processing Systems (NeurIPS)}, volume~36, 2023.
+
+\bibitem{raasveldt2019duckdb}
+M.~Raasveldt and H.~M{\"u}hleisen.
+\newblock DuckDB: An embeddable analytical database.
+\newblock In {\em Proc. ACM SIGMOD}, pages 1981--1984, 2019.
+
+\bibitem{schelter2018deequ}
+S.~Schelter, D.~Lange, P.~Schmidt, M.~Celikel, F.~Biessmann, and A.~Grafberger.
+\newblock Automating large-scale data quality verification.
+\newblock {\em Proc. VLDB Endow.}, 11(12):1781--1794, 2018.
+
+\bibitem{yu2018spider}
+T.~Yu, R.~Zhang, K.~Yang, M.~Yasunaga, D.~Wang, Z.~Li, J.~Ma, I.~Li, Q.~Yao, S.~Roman, Z.~Zhang, and D.~Radev.
+\newblock Spider: A large-scale human-labeled dataset for complex and cross-domain semantic parsing and text-to-SQL task.
+\newblock In {\em Proc. EMNLP}, pages 3911--3921, 2018.
+
+\end{thebibliography}
+
+\end{document}
