@@ -1,5 +1,7 @@
 # ClaimProof
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25366167.svg)](https://doi.org/10.5281/zenodo.25366167)
+
 **Execution-Time Provenance, Silent-Assumption Auditing, and Deterministic Invariant Verification Engine for Autonomous Data and Analytics Agents.**
 
 ClaimProof is a database-level runtime verification proxy and Model Context Protocol (MCP) server (DuckDB / PostgreSQL + `sqlglot`) that instruments multi-step SQL and pandas DataFrame execution graphs rather than inspecting only a final SQL string. It detects silent semantic hazards at execution time and produces deterministic, machine-checkable **Claim-Proof Certificates** (`VERIFIED` / `WARN` / `REJECT`) binding numeric claims to canonical SHA-256 graph digests, explicit relational invariants, and concrete query/row witnesses.
@@ -87,6 +89,7 @@ If you use this repository in your work, please cite:
   author       = {Sushovan Mandal},
   title        = {ClaimProof: Execution-Time Provenance, Silent-Assumption Auditing, and Deterministic Invariant Certificates for Autonomous Analytics Agents},
   year         = {2026},
-  howpublished = {\url{https://github.com/sushovan-gh/claim-proof}}
+  howpublished = {\url{https://github.com/sushovan-gh/claim-proof}},
+  doi          = {10.5281/zenodo.25366167}
 }
 ```
