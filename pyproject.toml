@@ -3,7 +3,7 @@ requires = ["hatchling>=1.24.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "claim-proof"
+name = "claimproof-sql"
 version = "0.1.0"
 description = "Execution-Time Provenance, Silent-Assumption Auditing & Invariant Verification Engine for Autonomous Data and Analytics Agents"
 readme = "README.md"
