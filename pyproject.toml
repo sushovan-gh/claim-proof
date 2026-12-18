@@ -3,7 +3,7 @@ requires = ["hatchling>=1.24.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "claimproof"
+name = "claim-proof"
 version = "0.1.0"
 description = "Execution-Time Provenance, Silent-Assumption Auditing & Invariant Verification Engine for Autonomous Data and Analytics Agents"
 readme = "README.md"
@@ -27,6 +27,10 @@ postgres = [
 dev = [
   "pytest>=8.0.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/sushovan-gh/claim-proof"
+Repository = "https://github.com/sushovan-gh/claim-proof"
 
 [project.scripts]
 claimproof-mcp = "claimproof.mcp_server:main"
