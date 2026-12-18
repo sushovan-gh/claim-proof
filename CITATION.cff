@@ -9,7 +9,7 @@ authors:
 repository-code: "https://github.com/sushovan-gh/claim-proof"
 url: "https://github.com/sushovan-gh/claim-proof"
 license: MIT
-version: "0.1.0"
+version: "0.1.1"
 date-released: "2026-12-17"
 doi: 10.5281/zenodo.25366167
 abstract: "Execution-time provenance, silent-assumption auditing, and deterministic invariant certificates for autonomous analytics agents."

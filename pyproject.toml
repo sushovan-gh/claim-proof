@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "claimproof-sql"
-version = "0.1.0"
+version = "0.1.1"
 description = "Execution-Time Provenance, Silent-Assumption Auditing & Invariant Verification Engine for Autonomous Data and Analytics Agents"
 readme = "README.md"
 license = { text = "MIT" }
