@@ -12,6 +12,10 @@
 \usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds}
 \usepackage{balance}
 \usepackage[hidelinks]{hyperref}
+\hypersetup{
+  pdftitle={ClaimProof: Execution-Time Provenance, Silent-Assumption Auditing, and Deterministic Invariant Certificates for Autonomous Analytics Agents},
+  pdfauthor={Sushovan Mandal}
+}
 
 \definecolor{accentblue}{HTML}{1B4F72}
 \definecolor{accentteal}{HTML}{117A65}
@@ -47,7 +51,7 @@
 \maketitle
 
 \begin{abstract}
-Autonomous data and analytics agents routinely synthesize multi-step SQL queries and DataFrame pipelines that execute without syntax or runtime errors yet produce silently corrupted answers. Common failure modes---such as 1:N join fan-out inflating revenue, silent \texttt{NULL} attrition in \texttt{NOT IN} or inner joins, unguarded Slowly Changing Dimension Type-2 (SCD2) history leakage, duplicate lookup keys, fine-to-coarse grain mismatches, and implicit filter boundary sensitivity---bypass execution-only validation and overwhelm static SQL linters with false alarms. We present \textbf{ClaimProof}, a database-level runtime verification proxy and Model Context Protocol (MCP) server (DuckDB / PostgreSQL + \texttt{sqlglot}) that instruments multi-step SQL and pandas DataFrame execution graphs at runtime. ClaimProof combines AST analysis, live cardinality and key-uniqueness profiling, and bounded counterfactual probing across six deterministic hazard detectors to emit machine-checkable \textbf{Claim-Proof Certificates} (\texttt{VERIFIED}, \texttt{WARN}, or \texttt{REJECT}) binding numeric claims to canonical SHA-256 graph digests, explicit relational invariants, and concrete row-level witnesses. To evaluate runtime verification systematically, we introduce \textbf{SilentSQL-AgentBench}, a reproducible benchmark of 240 multi-table analytics and ETL-repair tasks spanning six domains, three workflow topologies, and 160 seeded data traps paired with 80 clean controls. Across SilentSQL-AgentBench, ClaimProof achieves a \textbf{96.25\%} silent-error catch rate at a \textbf{0.00\%} false-alarm rate (\textbf{98.09\%} F1), outperforming execution-only checking (0.00\% catch rate), output sanity heuristics (3.75\% catch rate), and static SQL AST linting (75.00\% catch rate, 77.50\% false-alarm rate), with a median verification latency of \textbf{39.94\,ms}. Feeding structured certificates into a deterministic repair loop yields a \textbf{+64.17\,pp} overall exact-match self-correction gain (96.25\% on trap tasks vs.\ 0.00\% unguided), while independent certificate verification detects \textbf{100.00\%} (96/96) of tampering mutations.
+Autonomous data and analytics agents routinely synthesize multi-step SQL queries and DataFrame pipelines that execute without syntax or runtime errors yet produce silently corrupted answers. Common failure modes (1:N join fan-out inflating revenue, silent \texttt{NULL} attrition in \texttt{NOT IN} or inner joins, unguarded Slowly Changing Dimension Type-2 (SCD2) history leakage, duplicate lookup keys, fine-to-coarse grain mismatches, and implicit filter boundary sensitivity) bypass execution-only validation and overwhelm static SQL linters with false alarms. We present \textbf{ClaimProof}, a database-level runtime verification proxy and Model Context Protocol (MCP) server (DuckDB / PostgreSQL + \texttt{sqlglot}) that instruments multi-step SQL and pandas DataFrame execution graphs at runtime. ClaimProof combines AST analysis, live cardinality and key-uniqueness profiling, and bounded counterfactual probing across six deterministic hazard detectors to emit machine-checkable \textbf{Claim-Proof Certificates} (\texttt{VERIFIED}, \texttt{WARN}, or \texttt{REJECT}) binding numeric claims to canonical SHA-256 graph digests, explicit relational invariants, and concrete row-level witnesses. To evaluate runtime verification systematically, we introduce \textbf{SilentSQL-AgentBench}, a reproducible benchmark of 240 multi-table analytics and ETL-repair tasks spanning six domains, three workflow topologies, and 160 seeded data traps paired with 80 clean controls. Across SilentSQL-AgentBench, ClaimProof achieves a \textbf{96.25\%} silent-error catch rate at a \textbf{0.00\%} false-alarm rate (\textbf{98.09\%} F1), outperforming execution-only checking (0.00\% catch rate), output sanity heuristics (3.75\% catch rate), and static SQL AST linting (75.00\% catch rate, 77.50\% false-alarm rate), with a median verification latency of \textbf{39.94\,ms}. Feeding structured certificates into a deterministic repair loop yields a \textbf{+64.17\,pp} overall exact-match self-correction gain (96.25\% on trap tasks vs.\ 0.00\% unguided), while independent certificate verification detects \textbf{100.00\%} (96/96) of tampering mutations.
 \end{abstract}
 
 \section{Introduction}
@@ -151,9 +155,9 @@ Each detector executes read-only profiling SQL against the live database state a
 \end{enumerate}
 
 \subsection{Certificate Issuance, Verification, and MCP Server}
-\texttt{issue\_certificate} evaluates five explicit invariants---\texttt{row\_conservation}, \texttt{key\_uniqueness}, \texttt{measure\_conservation}, \texttt{temporal\_validity}, and \texttt{claim\_value\_binding}---computes the deterministic verdict $\nu$, attaches top witnesses, and seals the payload with SHA-256. The standalone \texttt{verify\_certificate} function checks canonical hash integrity, recomputes the expected verdict from $(\mathcal{I}, \mathcal{H})$, and optionally replays the terminal query against a live session to confirm \texttt{claim\_value\_binding}.
+\texttt{issue\_certificate} evaluates five explicit invariants (\texttt{row\_conservation}, \texttt{key\_uniqueness}, \texttt{measure\_conservation}, \texttt{temporal\_validity}, and \texttt{claim\_value\_binding}), computes the deterministic verdict $\nu$, attaches top witnesses, and seals the payload with SHA-256. The standalone \texttt{verify\_certificate} function checks canonical hash integrity, recomputes the expected verdict from $(\mathcal{I}, \mathcal{H})$, and optionally replays the terminal query against a live session to confirm \texttt{claim\_value\_binding}.
 
-To integrate seamlessly with autonomous agent frameworks, \texttt{claimproof-mcp} exposes five MCP tools: \texttt{execute\_verified\_sql}, \texttt{inspect\_execution\_graph}, \texttt{issue\_claim\_certificate}, \texttt{verify\_claim\_certificate}, and \texttt{register\_table\_contract}.
+To integrate directly with autonomous agent frameworks, \texttt{claimproof-mcp} exposes five MCP tools: \texttt{execute\_verified\_sql}, \texttt{inspect\_execution\_graph}, \texttt{issue\_claim\_certificate}, \texttt{verify\_claim\_certificate}, and \texttt{register\_table\_contract}.
 
 \section{SilentSQL-AgentBench}
 Existing text-to-SQL benchmarks such as Spider~\cite{yu2018spider} and BIRD~\cite{li2023bird} evaluate query generation accuracy against clean schemas and single-query SQL, leaving silent multi-step semantic hazards under-measured. We construct \textbf{SilentSQL-AgentBench}, a deterministic, reproducible benchmark of \textbf{240 tasks} designed specifically to evaluate execution-time semantic auditing and self-correction.
@@ -182,7 +186,7 @@ We report \textbf{Silent-Error Catch Rate} (recall on 160 traps), \textbf{False-
 \subsection{Main Results and Ablation Study}
 Table~\ref{tab:main} and Figure~\ref{fig:fig1} summarize overall performance across all 240 tasks. \texttt{ExecutionOnly} catches 0.00\% of traps because every trap executes cleanly by design. \texttt{OutputSanity} catches only 3.75\% (6/160), exclusively \texttt{NOT IN} NULL-poisoning cases that collapse results to empty/\texttt{NULL}. \texttt{StaticSQLAST} achieves 75.00\% catch rate in 0.53\,ms, but suffers an unusable \textbf{77.50\%} false-alarm rate (62/80 clean controls flagged) because syntactic rules cannot distinguish safe 1:1 joins or non-null columns from genuine traps.
 
-In contrast, \textbf{ClaimProofFull} achieves a \textbf{96.25\%} silent-error catch rate (154/160) with a \textbf{0.00\%} false-alarm rate (0/80), yielding \textbf{100.00\%} precision and \textbf{98.09\%} F1 at a median latency of \textbf{39.94\,ms} (P95: 81.01\,ms)---roughly 19.4\,ms above raw query execution (20.55\,ms median).
+In contrast, \textbf{ClaimProofFull} achieves a \textbf{96.25\%} silent-error catch rate (154/160) with a \textbf{0.00\%} false-alarm rate (0/80), yielding \textbf{100.00\%} precision and \textbf{98.09\%} F1 at a median latency of \textbf{39.94\,ms} (P95: 81.01\,ms), roughly 19.4\,ms above raw query execution (20.55\,ms median).
 
 \begin{table*}[t]
 \centering
@@ -280,7 +284,7 @@ We evaluate certificate trustworthiness on two axes: (1) \textbf{Tamper Detectio
 
 \section{Error Analysis, Limitations, and Threats to Validity}
 \paragraph{Missed Grain-Mismatch CTEs (6/160).}
-All six false negatives in ClaimProofFull share a single structural pattern---tasks \texttt{gm\_*\_03} across the six domains (e.g., \texttt{gm\_ecommerce\_03}):
+All six false negatives in ClaimProofFull share a single structural pattern: tasks \texttt{gm\_*\_03} across the six domains (e.g., \texttt{gm\_ecommerce\_03}):
 \begin{lstlisting}[language=SQL]
 WITH combined AS (
   SELECT f.order_id, f.order_amount, t.target_revenue
@@ -306,7 +310,7 @@ First, our self-correction evaluation uses a deterministic certificate-guided re
 Foundational work on why-, where-, and how-provenance~\cite{buneman2001provenance,green2007provenance,cheney2009provenance} formalized how output tuples derive from input relations. ClaimProof adapts provenance tracking to the autonomous agent setting by capturing multi-step SQL and DataFrame execution graphs and pairing provenance digests with runtime invariant witnesses.
 
 \paragraph{Data Quality and Runtime Validation.}
-Systems such as Deequ~\cite{schelter2018deequ} verify declarative data quality constraints over large tables, Delta Lake~\cite{armbrust2020delta} enforces ACID schema and transactional guarantees on lakehouse storage, and MacroBase~\cite{bailis2017macrobase} prioritizes anomalous explanations in analytical streams. Kimball and Ross~\cite{kimball2013dwt} codified dimensional modeling hazards including SCD Type-2 versioning and fact-grain alignment. ClaimProof complements storage-level quality checks by auditing \emph{query-time and pipeline-time relational semantics}---detecting hazards that emerge only when valid base tables are joined or filtered improperly.
+Systems such as Deequ~\cite{schelter2018deequ} verify declarative data quality constraints over large tables, Delta Lake~\cite{armbrust2020delta} enforces ACID schema and transactional guarantees on lakehouse storage, and MacroBase~\cite{bailis2017macrobase} prioritizes anomalous explanations in analytical streams. Kimball and Ross~\cite{kimball2013dwt} codified dimensional modeling hazards including SCD Type-2 versioning and fact-grain alignment. ClaimProof complements storage-level quality checks by auditing \emph{query-time and pipeline-time relational semantics}, detecting hazards that emerge only when valid base tables are joined or filtered improperly.
 
 \paragraph{Text-to-SQL Benchmarks and Embedded Analytics.}
 Spider~\cite{yu2018spider} and BIRD~\cite{li2023bird} drove rapid progress in natural-language-to-SQL generation, evaluated primarily via execution accuracy on single-query tasks. Built atop embedded analytical engines like DuckDB~\cite{raasveldt2019duckdb}, \texttt{SilentSQL-AgentBench} complements these benchmarks by targeting multi-step SQL/DataFrame pipelines seeded with realistic silent semantic traps and measuring catch rate, false-alarm rate, and certificate-guided self-correction.

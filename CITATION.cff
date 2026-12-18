@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "If you use this software or reference the accompanying paper, please cite it as below."
+type: software
+title: "ClaimProof: Execution-Time Provenance, Silent-Assumption Auditing, and Deterministic Invariant Certificates for Autonomous Analytics Agents"
+authors:
+  - family-names: "Mandal"
+    given-names: "Sushovan"
+repository-code: "https://github.com/sushovan-gh/claim-proof"
+url: "https://github.com/sushovan-gh/claim-proof"
+license: MIT
+version: "0.1.0"
+date-released: "2026-12-17"
+abstract: "Execution-time provenance, silent-assumption auditing, and deterministic invariant certificates for autonomous analytics agents."

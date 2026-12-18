@@ -41,9 +41,7 @@ def generate_all_figures(summary: dict[str, Any], output_dir: str | Path = "pape
 
     methods_data = summary["methods"]
 
-    # ------------------------------------------------------------------
     # Figure 1: Baseline Comparison (Catch Rate vs False-Alarm Rate & F1)
-    # ------------------------------------------------------------------
     fig, ax = plt.subplots(figsize=(7.2, 3.8))
     method_order = ["ExecutionOnly", "OutputSanity", "StaticSQLAST", "ClaimProofFull"]
     labels = ["Execution\nOnly", "Output\nSanity", "Static SQL\nAST Linter", "ClaimProof\n(Full)"]
@@ -83,9 +81,7 @@ def generate_all_figures(summary: dict[str, Any], output_dir: str | Path = "pape
         generated.append(str(p))
     plt.close(fig)
 
-    # ------------------------------------------------------------------
     # Figure 2: Per-Hazard Catch Rate & Certificate-Guided Self-Correction
-    # ------------------------------------------------------------------
     per_cat = summary["per_category"]
     cat_order = [
         ("join_fanout", "Join\nFan-Out"),
@@ -134,9 +130,7 @@ def generate_all_figures(summary: dict[str, Any], output_dir: str | Path = "pape
         generated.append(str(p))
     plt.close(fig)
 
-    # ------------------------------------------------------------------
     # Figure 3: Ablation Study (F1 & Catch Rate) + Latency Overhead
-    # ------------------------------------------------------------------
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9.2, 3.8), gridspec_kw={"width_ratios": [1.35, 1.0]})
 
     abl_order = [

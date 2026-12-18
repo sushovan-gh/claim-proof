@@ -7,9 +7,7 @@ import pandas as pd
 from claimproof import ClaimProofSession, HazardType, Severity, Verdict
 
 
-# ---------------------------------------------------------------------------
 # 1. Join Fan-Out Detector
-# ---------------------------------------------------------------------------
 
 def test_join_fanout_positive_measure_inflation(session: ClaimProofSession) -> None:
     session.register_dataframe(
@@ -92,9 +90,7 @@ def test_join_fanout_negative_intentional_detail_listing(session: ClaimProofSess
     assert cert.verdict == Verdict.VERIFIED
 
 
-# ---------------------------------------------------------------------------
 # 2. Null Attrition Detector
-# ---------------------------------------------------------------------------
 
 def test_null_attrition_positive_inner_join_null_keys(session: ClaimProofSession) -> None:
     session.register_dataframe(
@@ -192,9 +188,7 @@ def test_null_attrition_negative_clean_coalesce(session: ClaimProofSession) -> N
     assert session.issue_certificate("Non-cancelled revenue", claimed_value=450.0).verdict == Verdict.VERIFIED
 
 
-# ---------------------------------------------------------------------------
 # 3. SCD Type-2 Leakage Detector
-# ---------------------------------------------------------------------------
 
 def test_scd2_leakage_positive_unfiltered_join(session: ClaimProofSession) -> None:
     session.register_dataframe(
@@ -303,9 +297,7 @@ def test_scd2_leakage_negative_point_in_time_range(session: ClaimProofSession) -
     assert session.issue_certificate("Point-in-time customer revenue", claimed_value=300.0).verdict == Verdict.VERIFIED
 
 
-# ---------------------------------------------------------------------------
 # 4. Duplicate Keys Detector
-# ---------------------------------------------------------------------------
 
 def test_duplicate_keys_positive_lookup_and_pk(session: ClaimProofSession) -> None:
     session.register_dataframe(
@@ -353,9 +345,7 @@ def test_duplicate_keys_negative_clean_unique(session: ClaimProofSession) -> Non
     assert session.issue_certificate("Regional revenue", claimed_value=450.0).verdict == Verdict.VERIFIED
 
 
-# ---------------------------------------------------------------------------
 # 5. Grain Mismatch Detector
-# ---------------------------------------------------------------------------
 
 def test_grain_mismatch_positive_daily_orders_to_monthly_budget(session: ClaimProofSession) -> None:
     session.register_dataframe(
@@ -435,9 +425,7 @@ def test_grain_mismatch_negative_clean_rollup_cte(session: ClaimProofSession) ->
     assert session.issue_certificate("Total monthly budget", claimed_value=800.0).verdict == Verdict.VERIFIED
 
 
-# ---------------------------------------------------------------------------
 # 6. Implicit Filter Sensitivity Detector
-# ---------------------------------------------------------------------------
 
 def test_filter_sensitivity_positive_strict_boundary(session: ClaimProofSession) -> None:
     session.register_dataframe(

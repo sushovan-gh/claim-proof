@@ -83,9 +83,7 @@ def _repair_sql_for_finding(sql: str, finding: HazardFinding) -> str:
         if isinstance(ev.get(k), list):
             aff_cols.extend(str(c).lower() for c in ev[k])
 
-    # ------------------------------------------------------------------
     # 1. SCD2_LEAKAGE: inject <alias>.is_current = TRUE on leaked SCD2 table
-    # ------------------------------------------------------------------
     if ht == HazardType.SCD2_LEAKAGE:
         for sel in _iter_all_selects(parsed):
             for j in list(sel.args.get("joins") or []):
@@ -98,9 +96,7 @@ def _repair_sql_for_finding(sql: str, finding: HazardFinding) -> str:
                             _append_where(sel, cond)
         return parsed.sql(dialect="duckdb")
 
-    # ------------------------------------------------------------------
     # 2. JOIN_FANOUT: pre-aggregate / deduplicate fanned-out right-hand table
-    # ------------------------------------------------------------------
     if ht == HazardType.JOIN_FANOUT:
         right_tbl = str(ev.get("right_table") or (aff_tables[1] if len(aff_tables) > 1 else "")).lower()
         join_keys = [str(k).lower() for k in (ev.get("right_keys") or ev.get("join_keys") or [])]
@@ -128,9 +124,7 @@ def _repair_sql_for_finding(sql: str, finding: HazardFinding) -> str:
                         j.set("this", sqlglot.parse_one(sub_sql, read="duckdb"))
         return parsed.sql(dialect="duckdb")
 
-    # ------------------------------------------------------------------
     # 3. NULL_ATTRITION: NOT IN -> NOT EXISTS, != -> (IS NULL OR !=), INNER -> LEFT
-    # ------------------------------------------------------------------
     if ht == HazardType.NULL_ATTRITION:
         msg_lower = finding.message.lower()
         for sel in _iter_all_selects(parsed):
@@ -177,9 +171,7 @@ def _repair_sql_for_finding(sql: str, finding: HazardFinding) -> str:
                     return parsed.sql(dialect="duckdb")
         return parsed.sql(dialect="duckdb")
 
-    # ------------------------------------------------------------------
     # 4. DUPLICATE_KEYS: deduplicate table via SELECT DISTINCT ON (<pk>)
-    # ------------------------------------------------------------------
     if ht == HazardType.DUPLICATE_KEYS:
         dup_tbl = str(ev.get("table") or (aff_tables[0] if aff_tables else "")).lower()
         key_cols = ev.get("key_columns") or aff_cols
@@ -203,9 +195,7 @@ def _repair_sql_for_finding(sql: str, finding: HazardFinding) -> str:
                         return parsed.sql(dialect="duckdb")
         return parsed.sql(dialect="duckdb")
 
-    # ------------------------------------------------------------------
     # 5. GRAIN_MISMATCH: roll up fine table to coarse join grain before joining
-    # ------------------------------------------------------------------
     if ht == HazardType.GRAIN_MISMATCH:
         coarse_tbl = str(ev.get("coarse_table") or (aff_tables[1] if len(aff_tables) > 1 else "")).lower()
         fine_tbl = str(ev.get("fine_table") or (aff_tables[0] if aff_tables else "")).lower()
@@ -257,9 +247,7 @@ def _repair_sql_for_finding(sql: str, finding: HazardFinding) -> str:
                 return parsed.sql(dialect="duckdb")
         return parsed.sql(dialect="duckdb")
 
-    # ------------------------------------------------------------------
     # 6. FILTER_SENSITIVITY: > -> >=, < -> <=, LIKE -> ILIKE, remove inner LIMIT
-    # ------------------------------------------------------------------
     if ht == HazardType.FILTER_SENSITIVITY:
         probe_type = str(ev.get("probe_kind") or ev.get("probe_type") or "").lower()
         msg_lower = finding.message.lower()

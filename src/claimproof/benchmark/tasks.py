@@ -122,9 +122,7 @@ def build_benchmark_tasks() -> list[BenchmarkTask]:
         seed_counter += 17
         return seed_counter
 
-    # =========================================================================
     # 1. JOIN FAN-OUT (24 positive tasks: 4 per domain)
-    # =========================================================================
     for d_idx, dname in enumerate(DOMAIN_ORDER):
         s = DOMAINS[dname]
         seg0 = s.segments[0]
@@ -254,9 +252,7 @@ def build_benchmark_tasks() -> list[BenchmarkTask]:
             )
         )
 
-    # =========================================================================
     # 2. NULL ATTRITION (24 positive tasks: 4 per domain)
-    # =========================================================================
     for d_idx, dname in enumerate(DOMAIN_ORDER):
         s = DOMAINS[dname]
 
@@ -385,9 +381,7 @@ def build_benchmark_tasks() -> list[BenchmarkTask]:
             )
         )
 
-    # =========================================================================
     # 3. SCD TYPE-2 HISTORY LEAKAGE (24 positive tasks: 4 per domain)
-    # =========================================================================
     for d_idx, dname in enumerate(DOMAIN_ORDER):
         s = DOMAINS[dname]
         seg0 = s.segments[0]
@@ -530,9 +524,7 @@ def build_benchmark_tasks() -> list[BenchmarkTask]:
             )
         )
 
-    # =========================================================================
     # 4. DUPLICATE KEYS (24 positive tasks: 4 per domain)
-    # =========================================================================
     for d_idx, dname in enumerate(DOMAIN_ORDER):
         s = DOMAINS[dname]
         seg0 = s.segments[0]
@@ -655,9 +647,7 @@ def build_benchmark_tasks() -> list[BenchmarkTask]:
             )
         )
 
-    # =========================================================================
     # 5. GRAIN MISMATCH (24 positive tasks: 4 per domain)
-    # =========================================================================
     for d_idx, dname in enumerate(DOMAIN_ORDER):
         s = DOMAINS[dname]
         seg0 = s.segments[0]
@@ -813,9 +803,7 @@ def build_benchmark_tasks() -> list[BenchmarkTask]:
             )
         )
 
-    # =========================================================================
     # 6. IMPLICIT FILTER SENSITIVITY (20 positive tasks across 6 domains)
-    # =========================================================================
     for idx in range(20):
         dname = DOMAIN_ORDER[idx % len(DOMAIN_ORDER)]
         s = DOMAINS[dname]
@@ -914,9 +902,7 @@ def build_benchmark_tasks() -> list[BenchmarkTask]:
                 )
             )
 
-    # =========================================================================
     # 7. MULTI-HAZARD COMPOUND & HYBRID DATAFRAME ETL (20 positive tasks)
-    # =========================================================================
     for idx in range(20):
         dname = DOMAIN_ORDER[idx % len(DOMAIN_ORDER)]
         s = DOMAINS[dname]
@@ -1101,9 +1087,7 @@ def build_benchmark_tasks() -> list[BenchmarkTask]:
                     )
                 )
 
-    # =========================================================================
     # 8. CLEAN NEGATIVE CONTROL TASKS (80 tasks across all 6 domains)
-    # =========================================================================
     clean_specs: list[tuple[str, int]] = [
         ("preagg_join", 12),
         ("scd2_clean_current", 6),

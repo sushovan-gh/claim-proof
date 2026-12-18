@@ -77,3 +77,16 @@ Artifacts are written to `benchmark/results/summary.json`, `benchmark/results/pe
 ## License
 
 MIT License — Copyright (c) 2026 Sushovan Mandal. See [`LICENSE`](LICENSE).
+
+## Citation
+
+If you use this repository in your work, please cite:
+
+```bibtex
+@misc{mandal2026claimproof,
+  author       = {Sushovan Mandal},
+  title        = {ClaimProof: Execution-Time Provenance, Silent-Assumption Auditing, and Deterministic Invariant Certificates for Autonomous Analytics Agents},
+  year         = {2026},
+  howpublished = {\url{https://github.com/sushovan-gh/claim-proof}}
+}
+```
