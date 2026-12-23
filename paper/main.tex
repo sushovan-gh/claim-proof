@@ -303,7 +303,7 @@ In Table~\ref{tab:hazard}, \texttt{scd2\_leakage} and \texttt{duplicate\_keys} a
 Two of 48 determinism checks exhibited different SHA-256 hashes across fresh runs despite identical verdicts and numeric claims. This stems from unordered SQL \texttt{LIMIT} witness sampling when multiple offending keys tie in frequency, causing witness row ordering to vary across DuckDB parallel scans. Enforcing deterministic \texttt{ORDER BY} tie-breakers on all witness extraction queries will raise strict bit-for-bit determinism to 100\%.
 
 \paragraph{Threats to Validity.}
-First, our self-correction evaluation uses a deterministic certificate-guided repair policy rather than stochastic live LLM agents; while this isolates the diagnostic information value of ClaimProof certificates without model variance, live LLM agent evaluation remains important future work. Second, benchmark experiments run in-process on DuckDB; distributed cloud warehouses (e.g., Snowflake, Databricks, BigQuery) introduce network RTT and larger table sizes where approximate profiling (HyperLogLog / stratified sampling) may be required to keep overhead bounded.
+First, our self-correction evaluation uses a deterministic certificate-guided repair policy rather than stochastic live LLM agents; while this isolates the diagnostic information value of ClaimProof certificates without model variance, live LLM agent evaluation remains important future work. Second, benchmark experiments run in-process on DuckDB; distributed cloud warehouses (e.g., Snowflake, BigQuery) introduce network RTT and larger table sizes where approximate profiling (HyperLogLog / stratified sampling) may be required to keep overhead bounded.
 
 \section{Related Work}
 \paragraph{Data Provenance in Databases.}
